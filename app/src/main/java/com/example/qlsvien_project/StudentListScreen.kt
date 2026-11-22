@@ -1,84 +1,129 @@
 package com.example.qlsvien_project
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import com.example.qlsvien_project.databinding.ItemStudentBinding
+import com.example.qlsvien_project.databinding.LayoutStudentListBinding
 
-@Composable
-fun StudentListScreen(onAddStudent: () -> Unit, onDetailClick: () -> Unit, onTransferRoom: () -> Unit, onEndStay: () -> Unit) {
-    val students = listOf(
-        Triple("Nguyễn Minh Anh", "MSSV: 22110345 • A-101 - Giường 01", "Sắp hết hạn"),
-        Triple("Trần Ngọc Mai", "MSSV: 22110402 • A-102 - Giường 03", "Đang lưu trú"),
-        Triple("Lê Thu Hà", "MSSV: 22110518 • A-103 - Giường 02", "Đang lưu trú"),
-        Triple("Võ Quốc Tuấn", "MSSV: 22110218 • B-201 - Giường 01", "Sắp hết hạn")
+fun bindStudentListScreen(activity: MainActivity) {
+    val binding = LayoutStudentListBinding.inflate(
+        LayoutInflater.from(activity),
+        activity.binding.fragmentContainer,
+        true
     )
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("Quản lý sinh viên", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Button(onClick = onAddStudent, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
-                Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Thêm sinh viên", fontSize = 12.sp)
+    val adapter = StudentAdapter(
+        onItemClick = {
+            activity.navigateTo(DormitoryScreen.STUDENT_DETAIL)
+        },
+        onTransferClick = { student ->
+            val targetRoom = if (student.roomCode == "B202") "C303" else "B202"
+            activity.repository.createTransferRequest(
+                request = RoomTransferRequest(
+                    studentId = student.id,
+                    studentCode = student.studentCode,
+                    fullName = student.fullName,
+                    fromRoom = student.roomCode.ifBlank { "Chưa xếp" },
+                    toRoom = targetRoom,
+                    reason = "Yêu cầu chuyển phòng"
+                ),
+                onSuccess = {
+                    activity.navigateTo(DormitoryScreen.TRANSFER_ROOM)
+                },
+                onError = { e ->
+                    activity.showToast("Lỗi tạo phiếu chuyển phòng: ${e.message}")
+                }
+            )
+        },
+        onEndStayClick = { student ->
+            showEndStayDialog(activity, student) { reason ->
+                activity.repository.endStudentStay(
+                    studentId = student.id,
+                    reason = reason,
+                    onSuccess = {
+                        activity.showToast("Đã kết thúc lưu trú cho ${student.fullName}")
+                    },
+                    onError = { e ->
+                        activity.showToast("Lỗi cập nhật: ${e.message}")
+                    }
+                )
             }
         }
-        Spacer(modifier = Modifier.height(12.dp))
-        OutlinedTextField(
-            value = "",
-            onValueChange = {},
-            placeholder = { Text("Tìm tên sinh viên hoặc MSSV...", fontSize = 13.sp) },
-            leadingIcon = { Icon(Icons.Default.Search, null) },
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(10.dp)
-        )
-        Spacer(modifier = Modifier.height(12.dp))
+    )
 
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(students) { (name, info, status) ->
-                Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(12.dp)) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(name, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                            val isWarning = status == "Sắp hết hạn"
-                            Surface(
-                                color = if (isWarning) Color(0xFFFFF3E0) else Color(0xFFE8F5E9),
-                                shape = RoundedCornerShape(6.dp)
-                            ) {
-                                Text(
-                                    status,
-                                    color = if (isWarning) Color(0xFFE65100) else Color(0xFF2E7D32),
-                                    fontSize = 11.sp,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                        Text(info, fontSize = 12.sp, color = Color.Gray, modifier = Modifier.padding(vertical = 4.dp))
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp), color = Color(0xFFEEEEEE))
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Xem hồ sơ", color = Color(0xFF1976D2), fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clickable { onDetailClick() })
-                            Text("Chuyển phòng", color = Color(0xFF00796B), fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clickable { onTransferRoom() })
-                            Text("Kết thúc", color = Color.Red, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clickable { onEndStay() })
-                        }
-                    }
-                }
-            }
+    binding.rvStudents.layoutManager = LinearLayoutManager(activity)
+    binding.rvStudents.adapter = adapter
+
+    binding.btnAddStudent.setOnClickListener {
+        activity.navigateTo(DormitoryScreen.ADD_STUDENT)
+    }
+
+    val registration = activity.repository.listenStudents(
+        onResult = { list ->
+            binding.tvTitleStudents.text = "Danh sách sinh viên (${list.size})"
+            adapter.submitList(list)
+        },
+        onError = { e ->
+            activity.showToast("Lỗi tải danh sách: ${e.message}")
+        }
+    )
+
+    binding.root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) = Unit
+        override fun onViewDetachedFromWindow(v: View) {
+            registration.remove()
+        }
+    })
+}
+
+private class StudentAdapter(
+    private val onItemClick: (Student) -> Unit,
+    private val onTransferClick: (Student) -> Unit,
+    private val onEndStayClick: (Student) -> Unit
+) : RecyclerView.Adapter<StudentAdapter.StudentViewHolder>() {
+
+    private var items: List<Student> = emptyList()
+
+    fun submitList(newItems: List<Student>) {
+        items = newItems
+        notifyDataSetChanged()
+    }
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): StudentViewHolder {
+        val itemBinding = ItemStudentBinding.inflate(
+            LayoutInflater.from(parent.context),
+            parent,
+            false
+        )
+        return StudentViewHolder(itemBinding)
+    }
+
+    override fun onBindViewHolder(holder: StudentViewHolder, position: Int) {
+        holder.bind(items[position])
+    }
+
+    override fun getItemCount(): Int = items.size
+
+    inner class StudentViewHolder(
+        private val itemBinding: ItemStudentBinding
+    ) : RecyclerView.ViewHolder(itemBinding.root) {
+
+        fun bind(student: Student) {
+            val roomText = student.roomCode.ifBlank { "Chưa xếp" }
+            val isEnded = student.status == "Đã trả phòng"
+
+            itemBinding.tvStudentNameCode.text = "${student.fullName} (${student.studentCode})"
+            itemBinding.tvStudentRoomPhone.text = "Phòng: $roomText • SĐT: ${student.phone}"
+            itemBinding.tvStudentStatus.text = "Trạng thái: ${student.status}"
+
+            itemBinding.root.setOnClickListener { onItemClick(student) }
+            itemBinding.btnTransferRoom.setOnClickListener { onTransferClick(student) }
+            itemBinding.btnEndStay.isEnabled = !isEnded
+            itemBinding.btnEndStay.text = if (isEnded) "Đã kết thúc" else "Kết thúc"
+            itemBinding.btnEndStay.setOnClickListener { onEndStayClick(student) }
         }
     }
 }

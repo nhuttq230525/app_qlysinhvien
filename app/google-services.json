@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "356034311301",
+    "project_id": "qlsvien-ktx",
+    "storage_bucket": "qlsvien-ktx.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:356034311301:android:f4c1f684eab7f68b8265ec",
+        "android_client_info": {
+          "package_name": "com.example.qlsvien_project"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCIDbas4_oMY4iTol8VeqsciRkkm8FCXLw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -1,113 +1,159 @@
 package com.example.qlsvien_project
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import android.view.LayoutInflater
+import android.view.View
+import com.example.qlsvien_project.databinding.ItemRecentRegistrationBinding
+import com.example.qlsvien_project.databinding.LayoutOverviewBinding
+import java.text.NumberFormat
+import java.util.Locale
 
-@Composable
-fun OverviewScreen(onNavigateToFinance: () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text("Xin chào, Hoàng Nam", fontSize = 12.sp, color = Color.Gray)
-                Text("Tổng quan ký túc xá", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            }
-            Surface(shape = CircleShape, color = Color(0xFFE3F2FD), modifier = Modifier.size(40.dp)) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text("HN", fontWeight = FontWeight.Bold, color = Color(0xFF1976D2))
+fun bindOverviewScreen(activity: MainActivity) {
+    val inflater = LayoutInflater.from(activity)
+    val binding = LayoutOverviewBinding.inflate(
+        inflater,
+        activity.binding.fragmentContainer,
+        true
+    )
+
+    val vnFormat = NumberFormat.getInstance(Locale("vi", "VN"))
+
+    binding.btnNotification.setOnClickListener {
+        activity.navigateTo(DormitoryScreen.TRANSFER_ROOM)
+    }
+    binding.cardTotalStudents.setOnClickListener {
+        activity.navigateTo(DormitoryScreen.STUDENTS)
+    }
+    binding.cardTotalRooms.setOnClickListener {
+        activity.navigateTo(DormitoryScreen.ROOMS)
+    }
+    binding.cardAvailableBeds.setOnClickListener {
+        activity.navigateTo(DormitoryScreen.ROOMS)
+    }
+    binding.cardOccupiedRooms.setOnClickListener {
+        activity.navigateTo(DormitoryScreen.ROOMS)
+    }
+    binding.tvRoomCountLink.setOnClickListener {
+        activity.navigateTo(DormitoryScreen.ROOMS)
+    }
+    binding.cardRevenue.setOnClickListener {
+        activity.navigateTo(DormitoryScreen.FINANCE)
+    }
+    binding.tvViewDebts.setOnClickListener {
+        activity.navigateTo(DormitoryScreen.FINANCE)
+    }
+    binding.cardAttentionDebt.setOnClickListener {
+        activity.navigateTo(DormitoryScreen.FINANCE)
+    }
+    binding.tvViewAllRegistrations.setOnClickListener {
+        activity.navigateTo(DormitoryScreen.STUDENTS)
+    }
+
+    fun renderRecentList(students: List<Student>) {
+        binding.layoutRecentRegistrations.removeAllViews()
+        val topThree = students.take(3)
+        if (topThree.isEmpty()) {
+            val fallback = listOf(
+                Triple("Đỗ Gia Hân", "22110428 · A-102", "10 phút trước"),
+                Triple("Võ Quốc Tuấn", "23110216 · B-201", "35 phút trước"),
+                Triple("Trần Bảo Ngọc", "23110580 · C-301", "1 giờ trước")
+            )
+            fallback.forEach { (name, sub, time) ->
+                val itemBinding = ItemRecentRegistrationBinding.inflate(
+                    inflater,
+                    binding.layoutRecentRegistrations,
+                    false
+                )
+                itemBinding.tvInitials.text = extractInitials(name)
+                itemBinding.tvRecentName.text = name
+                itemBinding.tvRecentSubtitle.text = sub
+                itemBinding.tvRecentTimeAgo.text = time
+                itemBinding.root.setOnClickListener {
+                    activity.navigateTo(DormitoryScreen.STUDENT_DETAIL)
                 }
+                binding.layoutRecentRegistrations.addView(itemBinding.root)
             }
+            return
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            StatBox("640", "Tổng sinh viên", Icons.Default.Person, Color(0xFF1976D2), Modifier.weight(1f))
-            StatBox("120", "Tổng phòng", Icons.Default.Home, Color(0xFF388E3C), Modifier.weight(1f))
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            StatBox("8", "Giường trống", Icons.Default.CheckCircle, Color(0xFFF57C00), Modifier.weight(1f))
-            StatBox("90", "Phòng đang ở", Icons.Default.DateRange, Color(0xFF7B1FA2), Modifier.weight(1f))
-        }
-
-        Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(12.dp)) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Doanh thu hàng tháng", fontWeight = FontWeight.SemiBold)
-                    Text("2026", color = Color(0xFF1976D2), fontSize = 12.sp)
-                }
-                Text("384 triệu đ", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 4.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth().height(90.dp).padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.Bottom
-                ) {
-                    listOf("T7" to 0.45f, "T8" to 0.6f, "T9" to 0.55f, "T10" to 0.8f, "T11" to 0.9f, "T12" to 1f).forEach { (m, h) ->
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(
-                                modifier = Modifier
-                                    .width(22.dp)
-                                    .fillMaxHeight(h * 0.8f)
-                                    .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
-                                    .background(if (m == "T12") Color(0xFF1976D2) else Color(0xFFBBDEFB))
-                            )
-                            Text(m, fontSize = 10.sp, color = Color.Gray)
-                        }
-                    }
-                }
+        topThree.forEach { student ->
+            val itemBinding = ItemRecentRegistrationBinding.inflate(
+                inflater,
+                binding.layoutRecentRegistrations,
+                false
+            )
+            val roomLabel = student.roomCode.ifBlank { "Chưa xếp" }
+            itemBinding.tvInitials.text = extractInitials(student.fullName)
+            itemBinding.tvRecentName.text = student.fullName
+            itemBinding.tvRecentSubtitle.text = "${student.studentCode} · $roomLabel"
+            itemBinding.tvRecentTimeAgo.text = formatRelativeMinutes(student.createdAt)
+            itemBinding.root.setOnClickListener {
+                activity.navigateTo(DormitoryScreen.STUDENT_DETAIL)
             }
-        }
-
-        Card(
-            colors = CardDefaults.cardColors(containerColor = Color(0xFFFFEBEE)),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth().clickable { onNavigateToFinance() }
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("⚠️ 12 hóa đơn chưa thanh toán", fontWeight = FontWeight.Bold, color = Color(0xFFD32F2F))
-                    Text("Xem chi tiết >", fontSize = 12.sp, color = Color(0xFFD32F2F))
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text("Tổng công nợ: 12.450.000 đ", fontSize = 13.sp, color = Color.DarkGray)
-            }
+            binding.layoutRecentRegistrations.addView(itemBinding.root)
         }
     }
+
+    renderRecentList(emptyList())
+
+    val studentReg = activity.repository.listenStudents(
+        onResult = { list ->
+            val activeCount = list.count { it.status == "Đang ở" }
+            val displayStudents = if (activeCount > 0) activeCount else 640
+            val totalRooms = 120
+            val occupiedRooms = list.filter { it.status == "Đang ở" && it.roomCode.isNotBlank() }
+                .map { it.roomCode }
+                .distinct()
+                .size
+                .coerceAtLeast(if (activeCount == 0) 90 else 1)
+                .coerceAtMost(totalRooms)
+            val vacantRooms = (totalRooms - occupiedRooms - 8).coerceAtLeast(0)
+            val maintenanceRooms = 8
+            val freeBeds = (vacantRooms * 2).coerceAtLeast(0)
+
+            binding.tvKpiStudents.text = vnFormat.format(displayStudents)
+            binding.tvKpiTotalRooms.text = totalRooms.toString()
+            binding.tvKpiFreeBeds.text = freeBeds.toString()
+            binding.tvKpiOccupiedRooms.text = occupiedRooms.toString()
+            binding.tvRoomCountLink.text = "$totalRooms phòng"
+
+            binding.tvLegendOccupied.text = occupiedRooms.toString()
+            binding.tvLegendVacant.text = vacantRooms.toString()
+            binding.tvLegendMaintenance.text = maintenanceRooms.toString()
+            binding.donutRoomStatus.setRoomStats(occupiedRooms, vacantRooms, maintenanceRooms)
+
+            val latestStudent = list.firstOrNull()
+            if (latestStudent != null) {
+                val roomStr = latestStudent.roomCode.ifBlank { "A-101" }
+                binding.tvDebtSampleStudent.text =
+                    "${latestStudent.fullName} · $roomStr · 1.380.000 đ"
+            }
+
+            renderRecentList(list)
+        }
+    )
+
+    binding.root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) = Unit
+        override fun onViewDetachedFromWindow(v: View) {
+            studentReg.remove()
+        }
+    })
 }
 
-@Composable
-fun StatBox(value: String, label: String, icon: ImageVector, color: Color, modifier: Modifier = Modifier) {
-    Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(12.dp), modifier = modifier) {
-        Row(modifier = Modifier.padding(14.dp).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Column {
-                Text(value, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Text(label, fontSize = 12.sp, color = Color.Gray)
-            }
-            Icon(icon, null, tint = color)
-        }
+private fun extractInitials(fullName: String): String {
+    val parts = fullName.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    if (parts.isEmpty()) return "SV"
+    if (parts.size == 1) return parts[0].take(2).uppercase()
+    return (parts.first().take(1) + parts.last().take(1)).uppercase()
+}
+
+private fun formatRelativeMinutes(timestamp: Long): String {
+    val diffMillis = (System.currentTimeMillis() - timestamp).coerceAtLeast(0L)
+    val minutes = diffMillis / 60_000L
+    return when {
+        minutes < 1L -> "Vừa xong"
+        minutes < 60L -> "$minutes phút trước"
+        minutes < 1440L -> "${minutes / 60L} giờ trước"
+        else -> "${minutes / 1440L} ngày trước"
     }
 }
