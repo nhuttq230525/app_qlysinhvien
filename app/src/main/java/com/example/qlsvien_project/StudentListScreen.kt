@@ -1,8 +1,13 @@
 package com.example.qlsvien_project
 
+import android.app.AlertDialog
+import android.graphics.Color
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.TextView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.example.qlsvien_project.databinding.ItemStudentBinding
@@ -15,72 +20,192 @@ fun bindStudentListScreen(activity: MainActivity) {
         true
     )
 
+    var allStudents: List<Student> = emptyList()
+    var searchQuery = ""
+    var selectedBuilding = "ALL"
+    var selectedRoom = "ALL"
+    var selectedStatusFilter = "ALL" // ALL, STAYING, ENDED
+
     val adapter = StudentAdapter(
-        onItemClick = {
+        onProfileClick = { student ->
             activity.navigateTo(DormitoryScreen.STUDENT_DETAIL)
         },
         onTransferClick = { student ->
-            val targetRoom = if (student.roomCode == "B202") "C303" else "B202"
-            activity.repository.createTransferRequest(
-                request = RoomTransferRequest(
-                    studentId = student.id,
-                    studentCode = student.studentCode,
-                    fullName = student.fullName,
-                    fromRoom = student.roomCode.ifBlank { "Chưa xếp" },
-                    toRoom = targetRoom,
-                    reason = "Yêu cầu chuyển phòng"
-                ),
-                onSuccess = {
-                    activity.navigateTo(DormitoryScreen.TRANSFER_ROOM)
-                },
-                onError = { e ->
-                    activity.showToast("Lỗi tạo phiếu chuyển phòng: ${e.message}")
-                }
-            )
+            activity.navigateTo(DormitoryScreen.TRANSFER_ROOM)
         },
         onEndStayClick = { student ->
-            showEndStayDialog(activity, student) { reason ->
-                activity.repository.endStudentStay(
-                    studentId = student.id,
-                    reason = reason,
-                    onSuccess = {
-                        activity.showToast("Đã kết thúc lưu trú cho ${student.fullName}")
-                    },
-                    onError = { e ->
-                        activity.showToast("Lỗi cập nhật: ${e.message}")
-                    }
-                )
-            }
+            showEndStayDialog(
+                context = activity,
+                student = student,
+                onConfirm = { reason ->
+                    activity.repository.endStudentStay(
+                        studentId = student.id,
+                        reason = reason,
+                        onSuccess = {
+                            activity.showToast("Đã kết thúc lưu trú cho ${student.fullName}")
+                        },
+                        onError = { e ->
+                            activity.showToast("Lỗi kết thúc lưu trú: ${e.message}")
+                        }
+                    )
+                }
+            )
         }
     )
 
     binding.rvStudents.layoutManager = LinearLayoutManager(activity)
     binding.rvStudents.adapter = adapter
 
+    fun applyFilters() {
+        val filtered = allStudents.filter { s ->
+            val matchQuery = searchQuery.isBlank() ||
+                    s.fullName.contains(searchQuery, ignoreCase = true) ||
+                    s.studentCode.contains(searchQuery, ignoreCase = true) ||
+                    s.roomCode.contains(searchQuery, ignoreCase = true)
+
+            val roomUpper = s.roomCode.trim().uppercase()
+            val matchBuilding = selectedBuilding == "ALL" || roomUpper.startsWith(selectedBuilding)
+            val matchRoom = selectedRoom == "ALL" || roomUpper.equals(selectedRoom, ignoreCase = true)
+
+            val matchStatus = when (selectedStatusFilter) {
+                "STAYING" -> s.status == "Đang ở" || s.status == "Đang lưu trú"
+                "ENDED" -> s.status == "Đã trả phòng" || s.status == "Đã kết thúc"
+                else -> true
+            }
+
+            matchQuery && matchBuilding && matchRoom && matchStatus
+        }
+
+        binding.tvStudentCount.text = "${filtered.size} sinh viên"
+        binding.tvShowingSummary.text =
+            "Đang hiển thị ${filtered.size} / ${allStudents.size} sinh viên"
+        adapter.submitList(filtered)
+    }
+
+    fun updateChipStyle(chip: TextView, active: Boolean) {
+        if (active) {
+            chip.setBackgroundResource(R.drawable.bg_stat_icon_blue)
+            chip.setTextColor(Color.parseColor("#1D63ED"))
+            chip.paint.isFakeBoldText = true
+        } else {
+            chip.setBackgroundResource(R.drawable.bg_search_box)
+            chip.setTextColor(Color.parseColor("#475569"))
+            chip.paint.isFakeBoldText = false
+        }
+        chip.invalidate()
+    }
+
+    fun refreshStatusChips() {
+        updateChipStyle(binding.chipStatusAll, selectedStatusFilter == "ALL")
+        updateChipStyle(binding.chipStatusStaying, selectedStatusFilter == "STAYING")
+        updateChipStyle(binding.chipStatusExpiring, selectedStatusFilter == "ENDED")
+    }
+
+    binding.chipStatusAll.setOnClickListener {
+        selectedStatusFilter = "ALL"
+        refreshStatusChips()
+        applyFilters()
+    }
+    binding.chipStatusStaying.setOnClickListener {
+        selectedStatusFilter = "STAYING"
+        refreshStatusChips()
+        applyFilters()
+    }
+    binding.chipStatusExpiring.setOnClickListener {
+        selectedStatusFilter = "ENDED"
+        refreshStatusChips()
+        applyFilters()
+    }
+
+    binding.btnFilterBuilding.setOnClickListener {
+        val options = arrayOf("Tất cả tòa", "Tòa A", "Tòa B", "Tòa C")
+        val codes = arrayOf("ALL", "A", "B", "C")
+        AlertDialog.Builder(activity)
+            .setTitle("Chọn tòa nhà")
+            .setItems(options) { _, which ->
+                selectedBuilding = codes[which]
+                binding.btnFilterBuilding.text =
+                    if (selectedBuilding == "ALL") "Tòa nhà  ⌄" else "Tòa $selectedBuilding  ⌄"
+                applyFilters()
+            }
+            .show()
+    }
+
+    binding.btnFilterRoom.setOnClickListener {
+        val dynamicRooms = allStudents.map { it.roomCode.trim().uppercase() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sorted()
+        val options = (listOf("Tất cả phòng") + dynamicRooms).toTypedArray()
+        AlertDialog.Builder(activity)
+            .setTitle("Chọn phòng")
+            .setItems(options) { _, which ->
+                selectedRoom = if (which == 0) "ALL" else options[which]
+                binding.btnFilterRoom.text =
+                    if (selectedRoom == "ALL") "Phòng  ⌄" else "$selectedRoom  ⌄"
+                applyFilters()
+            }
+            .show()
+    }
+
+    binding.btnFilterGender.setOnClickListener {
+        val options = arrayOf("Tất cả", "Nam", "Nữ")
+        AlertDialog.Builder(activity)
+            .setTitle("Chọn giới tính")
+            .setItems(options) { _, which ->
+                binding.btnFilterGender.text =
+                    if (which == 0) "Giới tính  ⌄" else "${options[which]}  ⌄"
+                applyFilters()
+            }
+            .show()
+    }
+
+    binding.etSearchStudent.addTextChangedListener(object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+            searchQuery = s?.toString()?.trim().orEmpty()
+            applyFilters()
+        }
+        override fun afterTextChanged(s: Editable?) = Unit
+    })
+
     binding.btnAddStudent.setOnClickListener {
         activity.navigateTo(DormitoryScreen.ADD_STUDENT)
     }
 
-    val registration = activity.repository.listenStudents(
-        onResult = { list ->
-            binding.tvTitleStudents.text = "Danh sách sinh viên (${list.size})"
-            adapter.submitList(list)
+    binding.btnStudentNotification.setOnClickListener {
+        activity.navigateTo(DormitoryScreen.TRANSFER_ROOM)
+    }
+
+    refreshStatusChips()
+
+    val listenerRegistration = activity.repository.listenStudents(
+        onResult = { students ->
+            allStudents = students
+            applyFilters()
         },
         onError = { e ->
-            activity.showToast("Lỗi tải danh sách: ${e.message}")
+            activity.showToast("Lỗi tải sinh viên: ${e.message}")
         }
     )
 
     binding.root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(v: View) = Unit
         override fun onViewDetachedFromWindow(v: View) {
-            registration.remove()
+            listenerRegistration.remove()
         }
     })
 }
 
+private fun makeStudentInitials(fullName: String): String {
+    val parts = fullName.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    if (parts.isEmpty()) return "SV"
+    if (parts.size == 1) return parts[0].take(2).uppercase()
+    return (parts.first().take(1) + parts.last().take(1)).uppercase()
+}
+
 private class StudentAdapter(
-    private val onItemClick: (Student) -> Unit,
+    private val onProfileClick: (Student) -> Unit,
     private val onTransferClick: (Student) -> Unit,
     private val onEndStayClick: (Student) -> Unit
 ) : RecyclerView.Adapter<StudentAdapter.StudentViewHolder>() {
@@ -93,12 +218,12 @@ private class StudentAdapter(
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): StudentViewHolder {
-        val itemBinding = ItemStudentBinding.inflate(
+        val binding = ItemStudentBinding.inflate(
             LayoutInflater.from(parent.context),
             parent,
             false
         )
-        return StudentViewHolder(itemBinding)
+        return StudentViewHolder(binding)
     }
 
     override fun onBindViewHolder(holder: StudentViewHolder, position: Int) {
@@ -112,17 +237,37 @@ private class StudentAdapter(
     ) : RecyclerView.ViewHolder(itemBinding.root) {
 
         fun bind(student: Student) {
-            val roomText = student.roomCode.ifBlank { "Chưa xếp" }
-            val isEnded = student.status == "Đã trả phòng"
+            val roomDisplay = student.roomCode.ifBlank { "Chưa xếp" }
+            val isEnded = student.status == "Đã trả phòng" || student.status == "Đã kết thúc"
 
-            itemBinding.tvStudentNameCode.text = "${student.fullName} (${student.studentCode})"
-            itemBinding.tvStudentRoomPhone.text = "Phòng: $roomText • SĐT: ${student.phone}"
-            itemBinding.tvStudentStatus.text = "Trạng thái: ${student.status}"
+            itemBinding.tvStudentAvatar.text = makeStudentInitials(student.fullName)
+            itemBinding.tvStudentName.text = student.fullName
+            itemBinding.tvStudentCode.text = "MSSV ${student.studentCode}"
+            itemBinding.tvStudentInfo.text = "Phòng: $roomDisplay · SĐT: ${student.phone}"
+            itemBinding.tvStudentRoomLine.text =
+                if (student.roomCode.isBlank()) "Chưa phân phòng" else "$roomDisplay · Giường 01"
 
-            itemBinding.root.setOnClickListener { onItemClick(student) }
+            if (isEnded) {
+                itemBinding.tvStudentStatus.text = "Đã kết thúc"
+                itemBinding.tvStudentStatus.setBackgroundColor(Color.parseColor("#F1F5F9"))
+                itemBinding.tvStudentStatus.setTextColor(Color.parseColor("#64748B"))
+                itemBinding.tvStudentExpiry.text = "Đã trả phòng"
+                itemBinding.btnEndStay.text = "Đã kết thúc"
+                itemBinding.btnEndStay.setTextColor(Color.parseColor("#94A3B8"))
+                itemBinding.btnEndStay.isEnabled = false
+            } else {
+                itemBinding.tvStudentStatus.text = "Đang lưu trú"
+                itemBinding.tvStudentStatus.setBackgroundColor(Color.parseColor("#E8F8EE"))
+                itemBinding.tvStudentStatus.setTextColor(Color.parseColor("#16A34A"))
+                itemBinding.tvStudentExpiry.text = "Hết hạn 30/11/2026"
+                itemBinding.btnEndStay.text = "Kết thúc"
+                itemBinding.btnEndStay.setTextColor(Color.parseColor("#EF4444"))
+                itemBinding.btnEndStay.isEnabled = true
+            }
+
+            itemBinding.btnViewProfile.setOnClickListener { onProfileClick(student) }
+            itemBinding.root.setOnClickListener { onProfileClick(student) }
             itemBinding.btnTransferRoom.setOnClickListener { onTransferClick(student) }
-            itemBinding.btnEndStay.isEnabled = !isEnded
-            itemBinding.btnEndStay.text = if (isEnded) "Đã kết thúc" else "Kết thúc"
             itemBinding.btnEndStay.setOnClickListener { onEndStayClick(student) }
         }
     }

@@ -13,7 +13,22 @@ data class Student(
     val status: String = "Đang ở",
     val createdAt: Long = System.currentTimeMillis(),
     val endStayDate: Long? = null,
-    val endStayReason: String = ""
+    val endStayReason: String = "",
+    val birthDate: String = "",
+    val gender: String = "Nữ",
+    val majorClass: String = "",
+    val email: String = "",
+    val address: String = "",
+    val emergencyName: String = "",
+    val emergencyRelation: String = "Bố",
+    val emergencyPhone: String = "",
+    val building: String = "A",
+    val floor: Int = 1,
+    val bedCode: String = "Giường 01",
+    val checkInDate: String = "",
+    val expiryDate: String = "30/11/2026",
+    val deposit: String = "",
+    val note: String = ""
 )
 
 data class RoomTransferRequest(
@@ -27,13 +42,22 @@ data class RoomTransferRequest(
     val status: String = "Chờ duyệt",
     val createdAt: Long = System.currentTimeMillis()
 )
-
+data class DormRoom(
+    val id: String = "",
+    val code: String = "",
+    val building: String = "A",
+    val floor: Int = 1,
+    val capacity: Int = 4,
+    val isMaintenance: Boolean = false,
+    val note: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)
 class DormitoryRepository(
     private val db: FirebaseFirestore = FirebaseFirestore.getInstance()
 ) {
     private val studentsCollection = db.collection("students")
     private val transfersCollection = db.collection("room_transfers")
-
+    private val roomsCollection = db.collection("rooms")
     fun addStudent(
         student: Student,
         onSuccess: () -> Unit,
@@ -152,6 +176,35 @@ class DormitoryRepository(
 
         transfersCollection.document(requestId)
             .update("status", "Từ chối")
+            .addOnSuccessListener { onSuccess() }
+            .addOnFailureListener { onError(it) }
+    }
+    fun listenRooms(
+        onResult: (List<DormRoom>) -> Unit,
+        onError: (Exception) -> Unit = {}
+    ): ListenerRegistration {
+        return roomsCollection
+            .orderBy("createdAt", Query.Direction.ASCENDING)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    onError(error)
+                    return@addSnapshotListener
+                }
+                val list = snapshot?.documents?.mapNotNull { doc ->
+                    doc.toObject(DormRoom::class.java)?.copy(id = doc.id)
+                }.orEmpty()
+                onResult(list)
+            }
+    }
+    fun addRoom(
+        room: DormRoom,
+        onSuccess: () -> Unit,
+        onError: (Exception) -> Unit
+    ) {
+        val docRef = roomsCollection.document()
+        val newRoom = room.copy(id = docRef.id)
+
+        docRef.set(newRoom)
             .addOnSuccessListener { onSuccess() }
             .addOnFailureListener { onError(it) }
     }

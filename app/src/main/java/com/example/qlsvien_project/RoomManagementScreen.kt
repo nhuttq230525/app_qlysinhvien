@@ -1,17 +1,33 @@
 package com.example.qlsvien_project
 
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.text.Editable
+import android.text.TextWatcher
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import androidx.recyclerview.widget.LinearLayoutManager
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.example.qlsvien_project.databinding.BottomSheetAddRoomBinding
 import com.example.qlsvien_project.databinding.ItemRoomBinding
 import com.example.qlsvien_project.databinding.LayoutRoomManagementBinding
+import com.google.android.material.bottomsheet.BottomSheetDialog
 
-private data class RoomSummary(
-    val roomCode: String,
+private data class DormRoomItem(
+    val code: String,
+    val building: String,
+    val floor: Int,
+    val occupied: Int,
     val capacity: Int,
-    val members: List<Student>
+    val isMaintenance: Boolean = false,
+    val note: String = "",
+    val memberInitials: List<String> = emptyList(),
+    val extraCount: Int = 0
 )
 
 fun bindRoomManagementScreen(activity: MainActivity) {
@@ -21,56 +37,366 @@ fun bindRoomManagementScreen(activity: MainActivity) {
         true
     )
 
-    val defaultRooms = listOf("A101", "A102", "B201", "B202", "C301", "C303")
-    val adapter = RoomAdapter()
+    var selectedBuilding = "ALL" // ALL, A, B, C
+    var selectedFloor = 0        // 0 = Tất cả, 1, 2, 3
+    var searchQuery = ""
 
-    binding.rvRooms.layoutManager = LinearLayoutManager(activity)
+    var firestoreRooms: List<DormRoom> = emptyList()
+    var firestoreStudents: List<Student> = emptyList()
+    var allRooms: List<DormRoomItem> = mergeRooms(emptyList(), emptyList())
+
+    val adapter = RoomGridAdapter { room ->
+        val statusText = when {
+            room.isMaintenance -> "Bảo trì (${room.note.ifBlank { "Đang bảo trì" }})"
+            room.occupied >= room.capacity -> "Đã đầy"
+            else -> "Còn chỗ"
+        }
+        activity.showToast("Phòng ${room.code} • ${room.occupied}/${room.capacity} giường • $statusText")
+    }
+
+    binding.rvRooms.layoutManager = GridLayoutManager(activity, 2)
     binding.rvRooms.adapter = adapter
+
+    fun applyFilters() {
+        val filtered = allRooms.filter { room ->
+            val matchBuilding = selectedBuilding == "ALL" || room.building == selectedBuilding
+            val matchFloor = selectedFloor == 0 || room.floor == selectedFloor
+            val matchQuery = searchQuery.isBlank() ||
+                    room.code.contains(searchQuery, ignoreCase = true) ||
+                    "Tòa ${room.building}".contains(searchQuery, ignoreCase = true)
+            matchBuilding && matchFloor && matchQuery
+        }
+
+        val totalFreeBeds = filtered.filter { !it.isMaintenance }
+            .sumOf { (it.capacity - it.occupied).coerceAtLeast(0) }
+
+        binding.tvRoomHeader.text = "${filtered.size} phòng"
+        binding.tvAvailableBedsSummary.text = "$totalFreeBeds giường còn trống"
+        adapter.submitList(filtered)
+    }
+
+    fun updateChipStyle(chip: TextView, active: Boolean) {
+        if (active) {
+            chip.setBackgroundResource(R.drawable.bg_stat_icon_blue)
+            chip.setTextColor(Color.parseColor("#1D63ED"))
+            chip.isFakeBoldTextCompat(true)
+        } else {
+            chip.setBackgroundResource(R.drawable.bg_search_box)
+            chip.setTextColor(Color.parseColor("#475569"))
+            chip.isFakeBoldTextCompat(false)
+        }
+    }
+
+    fun refreshFilterChips() {
+        updateChipStyle(binding.chipBuildingAll, selectedBuilding == "ALL")
+        updateChipStyle(binding.chipBuildingA, selectedBuilding == "A")
+        updateChipStyle(binding.chipBuildingB, selectedBuilding == "B")
+        updateChipStyle(binding.chipBuildingC, selectedBuilding == "C")
+
+        updateChipStyle(binding.chipFloorAll, selectedFloor == 0)
+        updateChipStyle(binding.chipFloor1, selectedFloor == 1)
+        updateChipStyle(binding.chipFloor2, selectedFloor == 2)
+        updateChipStyle(binding.chipFloor3, selectedFloor == 3)
+    }
+
+    fun openAddRoomSheet() {
+        val sheetDialog = BottomSheetDialog(activity)
+        val sheetBinding = BottomSheetAddRoomBinding.inflate(LayoutInflater.from(activity))
+        sheetDialog.setContentView(sheetBinding.root)
+
+        var chosenBuilding = if (selectedBuilding in setOf("A", "B", "C")) selectedBuilding else "A"
+        var chosenFloor = if (selectedFloor in 1..3) selectedFloor else 1
+        var chosenCapacity = 4
+        var isMaintenance = false
+        var userEditedCode = false
+
+        fun suggestCode(): String {
+            val existingCodes = allRooms.map { it.code }.toSet()
+            var index = 1
+            while (true) {
+                val candidate = "$chosenBuilding-$chosenFloor${index.toString().padStart(2, '0')}"
+                if (candidate !in existingCodes) return candidate
+                index++
+            }
+        }
+
+        fun refreshSheetChips() {
+            updateChipStyle(sheetBinding.btnSheetBuildingA, chosenBuilding == "A")
+            updateChipStyle(sheetBinding.btnSheetBuildingB, chosenBuilding == "B")
+            updateChipStyle(sheetBinding.btnSheetBuildingC, chosenBuilding == "C")
+
+            updateChipStyle(sheetBinding.btnSheetFloor1, chosenFloor == 1)
+            updateChipStyle(sheetBinding.btnSheetFloor2, chosenFloor == 2)
+            updateChipStyle(sheetBinding.btnSheetFloor3, chosenFloor == 3)
+
+            updateChipStyle(sheetBinding.btnCap4, chosenCapacity == 4)
+            updateChipStyle(sheetBinding.btnCap6, chosenCapacity == 6)
+
+            updateChipStyle(sheetBinding.btnStatusAvailable, !isMaintenance)
+            updateChipStyle(sheetBinding.btnStatusMaintenance, isMaintenance)
+
+            if (!userEditedCode) {
+                sheetBinding.etRoomCodeInput.setText(suggestCode())
+            }
+        }
+
+        sheetBinding.etRoomCodeInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                if (sheetBinding.etRoomCodeInput.hasFocus()) {
+                    userEditedCode = true
+                }
+            }
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
+
+        sheetBinding.btnSheetBuildingA.setOnClickListener { chosenBuilding = "A"; refreshSheetChips() }
+        sheetBinding.btnSheetBuildingB.setOnClickListener { chosenBuilding = "B"; refreshSheetChips() }
+        sheetBinding.btnSheetBuildingC.setOnClickListener { chosenBuilding = "C"; refreshSheetChips() }
+
+        sheetBinding.btnSheetFloor1.setOnClickListener { chosenFloor = 1; refreshSheetChips() }
+        sheetBinding.btnSheetFloor2.setOnClickListener { chosenFloor = 2; refreshSheetChips() }
+        sheetBinding.btnSheetFloor3.setOnClickListener { chosenFloor = 3; refreshSheetChips() }
+
+        sheetBinding.btnCap4.setOnClickListener { chosenCapacity = 4; refreshSheetChips() }
+        sheetBinding.btnCap6.setOnClickListener { chosenCapacity = 6; refreshSheetChips() }
+
+        sheetBinding.btnStatusAvailable.setOnClickListener {
+            isMaintenance = false
+            refreshSheetChips()
+        }
+        sheetBinding.btnStatusMaintenance.setOnClickListener {
+            isMaintenance = true
+            if (sheetBinding.etRoomNote.text.isNullOrBlank()) {
+                sheetBinding.etRoomNote.setText("Đang sửa hệ thống điện")
+            }
+            refreshSheetChips()
+        }
+
+        sheetBinding.btnCloseSheet.setOnClickListener { sheetDialog.dismiss() }
+
+        sheetBinding.btnConfirmAddRoom.setOnClickListener {
+            val rawCode = sheetBinding.etRoomCodeInput.text.toString().trim().uppercase()
+            val formattedCode = normalizeRoomCode(rawCode)
+            val noteText = sheetBinding.etRoomNote.text.toString().trim()
+
+            if (formattedCode.isBlank()) {
+                activity.showToast("Vui lòng nhập mã phòng")
+                return@setOnClickListener
+            }
+            if (allRooms.any { it.code.equals(formattedCode, ignoreCase = true) }) {
+                activity.showToast("Mã phòng $formattedCode đã tồn tại")
+                return@setOnClickListener
+            }
+
+            sheetBinding.btnConfirmAddRoom.isEnabled = false
+            val newRoom = DormRoom(
+                code = formattedCode,
+                building = chosenBuilding,
+                floor = chosenFloor,
+                capacity = chosenCapacity,
+                isMaintenance = isMaintenance,
+                note = if (isMaintenance && noteText.isBlank()) "Đang bảo trì" else noteText
+            )
+
+            activity.repository.addRoom(
+                room = newRoom,
+                onSuccess = {
+                    sheetDialog.dismiss()
+                    activity.showToast("Đã thêm phòng $formattedCode")
+                },
+                onError = { e ->
+                    sheetBinding.btnConfirmAddRoom.isEnabled = true
+                    activity.showToast("Lỗi thêm phòng: ${e.message}")
+                }
+            )
+        }
+
+        refreshSheetChips()
+        sheetDialog.show()
+    }
+
+    binding.chipBuildingAll.setOnClickListener { selectedBuilding = "ALL"; refreshFilterChips(); applyFilters() }
+    binding.chipBuildingA.setOnClickListener { selectedBuilding = "A"; refreshFilterChips(); applyFilters() }
+    binding.chipBuildingB.setOnClickListener { selectedBuilding = "B"; refreshFilterChips(); applyFilters() }
+    binding.chipBuildingC.setOnClickListener { selectedBuilding = "C"; refreshFilterChips(); applyFilters() }
+
+    binding.chipFloorAll.setOnClickListener { selectedFloor = 0; refreshFilterChips(); applyFilters() }
+    binding.chipFloor1.setOnClickListener { selectedFloor = 1; refreshFilterChips(); applyFilters() }
+    binding.chipFloor2.setOnClickListener { selectedFloor = 2; refreshFilterChips(); applyFilters() }
+    binding.chipFloor3.setOnClickListener { selectedFloor = 3; refreshFilterChips(); applyFilters() }
+
+    binding.etSearchRoom.addTextChangedListener(object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+            searchQuery = s?.toString()?.trim().orEmpty()
+            applyFilters()
+        }
+        override fun afterTextChanged(s: Editable?) = Unit
+    })
 
     binding.btnOpenTransfers.setOnClickListener {
         activity.navigateTo(DormitoryScreen.TRANSFER_ROOM)
     }
 
-    val reg = activity.repository.listenStudents(
-        onResult = { students ->
-            val activeStudents = students.filter { it.status == "Đang ở" && it.roomCode.isNotBlank() }
-            val allRoomCodes = (defaultRooms + activeStudents.map { it.roomCode }).distinct().sorted()
+    binding.fabAddRoom.setOnClickListener {
+        openAddRoomSheet()
+    }
 
-            val summaries = allRoomCodes.map { code ->
-                val members = activeStudents.filter { it.roomCode == code }
-                RoomSummary(roomCode = code, capacity = 4, members = members)
-            }
-            binding.tvRoomHeader.text = "Danh sách phòng (${summaries.size})"
-            adapter.submitList(summaries)
+    refreshFilterChips()
+    applyFilters()
+
+    val studentReg = activity.repository.listenStudents(
+        onResult = { students ->
+            firestoreStudents = students
+            allRooms = mergeRooms(firestoreRooms, firestoreStudents)
+            applyFilters()
         },
         onError = { e ->
-            activity.showToast("Lỗi tải phòng: ${e.message}")
+            activity.showToast("Lỗi tải sinh viên: ${e.message}")
+        }
+    )
+
+    val roomReg = activity.repository.listenRooms(
+        onResult = { rooms ->
+            firestoreRooms = rooms
+            allRooms = mergeRooms(firestoreRooms, firestoreStudents)
+            applyFilters()
+        },
+        onError = { e ->
+            activity.showToast("Lỗi tải danh sách phòng: ${e.message}")
         }
     )
 
     binding.root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(v: View) = Unit
         override fun onViewDetachedFromWindow(v: View) {
-            reg.remove()
+            studentReg.remove()
+            roomReg.remove()
         }
     })
 }
 
-private class RoomAdapter : RecyclerView.Adapter<RoomAdapter.RoomViewHolder>() {
-    private var items: List<RoomSummary> = emptyList()
+private fun TextView.isFakeBoldTextCompat(bold: Boolean) {
+    paint.isFakeBoldText = bold
+    invalidate()
+}
 
-    fun submitList(newItems: List<RoomSummary>) {
+private fun mergeRooms(customRooms: List<DormRoom>, students: List<Student>): List<DormRoomItem> {
+    val activeStudents = students.filter { it.status == "Đang ở" && it.roomCode.isNotBlank() }
+
+    val baseTemplates = listOf(
+        DormRoomItem("A-101", "A", 1, 4, 6, memberInitials = listOf("MA", "NM", "TH"), extraCount = 1),
+        DormRoomItem("A-102", "A", 1, 6, 6, memberInitials = listOf("GH", "BN", "HT"), extraCount = 3),
+        DormRoomItem("A-103", "A", 1, 0, 4, isMaintenance = true, note = "Đang sửa hệ thống điện"),
+        DormRoomItem("B-201", "B", 2, 4, 6, memberInitials = listOf("QT", "DH", "TA"), extraCount = 1),
+        DormRoomItem("B-202", "B", 2, 2, 4, memberInitials = listOf("DK", "VH")),
+        DormRoomItem("C-301", "C", 3, 4, 6, memberInitials = listOf("HN", "ML", "TT"), extraCount = 1)
+    )
+
+    val groupedByCode = activeStudents.groupBy { normalizeRoomCode(it.roomCode) }
+    val result = baseTemplates.map { tpl ->
+        val realMembers = groupedByCode[tpl.code]
+        if (!realMembers.isNullOrEmpty()) {
+            val initials = realMembers.take(3).map { toInitials(it.fullName) }
+            val extra = (realMembers.size - 3).coerceAtLeast(0)
+            tpl.copy(
+                occupied = realMembers.size.coerceAtMost(tpl.capacity),
+                isMaintenance = false,
+                memberInitials = initials,
+                extraCount = extra
+            )
+        } else {
+            tpl
+        }
+    }.toMutableList()
+
+    val existingCodes = result.map { it.code }.toMutableSet()
+
+    // Thêm các phòng do người dùng tạo trên Firestore
+    customRooms.forEach { room ->
+        val code = normalizeRoomCode(room.code)
+        if (code.isNotBlank() && code !in existingCodes) {
+            val realMembers = groupedByCode[code].orEmpty()
+            val initials = realMembers.take(3).map { toInitials(it.fullName) }
+            val extra = (realMembers.size - 3).coerceAtLeast(0)
+            result.add(
+                DormRoomItem(
+                    code = code,
+                    building = room.building.ifBlank { code.firstOrNull()?.uppercase() ?: "A" },
+                    floor = if (room.floor > 0) room.floor else 1,
+                    occupied = if (room.isMaintenance) 0 else realMembers.size.coerceAtMost(room.capacity),
+                    capacity = if (room.capacity > 0) room.capacity else 4,
+                    isMaintenance = room.isMaintenance,
+                    note = room.note,
+                    memberInitials = initials,
+                    extraCount = extra
+                )
+            )
+            existingCodes.add(code)
+        }
+    }
+
+    // Thêm các phòng phát sinh từ sinh viên chưa có trong danh sách
+    groupedByCode.forEach { (code, members) ->
+        if (code !in existingCodes) {
+            val building = code.firstOrNull()?.uppercase() ?: "A"
+            val floor = code.substringAfter("-", "").firstOrNull()?.digitToIntOrNull() ?: 1
+            val initials = members.take(3).map { toInitials(it.fullName) }
+            val extra = (members.size - 3).coerceAtLeast(0)
+            result.add(
+                DormRoomItem(
+                    code = code,
+                    building = building,
+                    floor = floor,
+                    occupied = members.size.coerceAtMost(6),
+                    capacity = 6,
+                    memberInitials = initials,
+                    extraCount = extra
+                )
+            )
+            existingCodes.add(code)
+        }
+    }
+
+    return result
+}
+
+private fun normalizeRoomCode(raw: String): String {
+    val clean = raw.trim().uppercase()
+    if ("-" in clean) return clean
+    return if (clean.length >= 2 && clean[0].isLetter()) {
+        "${clean[0]}-${clean.substring(1)}"
+    } else {
+        clean
+    }
+}
+
+private fun toInitials(name: String): String {
+    val parts = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    if (parts.isEmpty()) return "SV"
+    if (parts.size == 1) return parts[0].take(2).uppercase()
+    return (parts.first().take(1) + parts.last().take(1)).uppercase()
+}
+
+private class RoomGridAdapter(
+    private val onItemClick: (DormRoomItem) -> Unit
+) : RecyclerView.Adapter<RoomGridAdapter.RoomViewHolder>() {
+
+    private var items: List<DormRoomItem> = emptyList()
+
+    fun submitList(newItems: List<DormRoomItem>) {
         items = newItems
         notifyDataSetChanged()
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RoomViewHolder {
-        val itemBinding = ItemRoomBinding.inflate(
+        val binding = ItemRoomBinding.inflate(
             LayoutInflater.from(parent.context),
             parent,
             false
         )
-        return RoomViewHolder(itemBinding)
+        return RoomViewHolder(binding)
     }
 
     override fun onBindViewHolder(holder: RoomViewHolder, position: Int) {
@@ -83,14 +409,85 @@ private class RoomAdapter : RecyclerView.Adapter<RoomAdapter.RoomViewHolder>() {
         private val itemBinding: ItemRoomBinding
     ) : RecyclerView.ViewHolder(itemBinding.root) {
 
-        fun bind(room: RoomSummary) {
-            val status = if (room.members.size >= room.capacity) "Đã đầy" else "Còn chỗ"
-            itemBinding.tvRoomName.text = "Phòng ${room.roomCode} • $status"
-            itemBinding.tvRoomOccupancy.text = "Sĩ số: ${room.members.size}/${room.capacity} sinh viên"
-            itemBinding.tvRoomMembers.text = if (room.members.isEmpty()) {
-                "Thành viên: Trống"
+        fun bind(room: DormRoomItem) {
+            itemBinding.tvRoomName.text = room.code
+            itemBinding.tvRoomOccupancy.text = "${room.occupied}/${room.capacity} giường"
+
+            val percent = if (room.capacity > 0) (room.occupied * 100 / room.capacity) else 0
+            itemBinding.pbRoomCapacity.progress = percent
+
+            when {
+                room.isMaintenance -> {
+                    itemBinding.tvRoomStatusBadge.text = "Bảo trì"
+                    itemBinding.tvRoomStatusBadge.setBackgroundColor(Color.parseColor("#FEE2E2"))
+                    itemBinding.tvRoomStatusBadge.setTextColor(Color.parseColor("#EF4444"))
+                    itemBinding.pbRoomCapacity.progressTintList =
+                        ColorStateList.valueOf(Color.parseColor("#CBD5E1"))
+                }
+                room.occupied >= room.capacity -> {
+                    itemBinding.tvRoomStatusBadge.text = "Đã đầy"
+                    itemBinding.tvRoomStatusBadge.setBackgroundColor(Color.parseColor("#F1F5F9"))
+                    itemBinding.tvRoomStatusBadge.setTextColor(Color.parseColor("#64748B"))
+                    itemBinding.pbRoomCapacity.progressTintList =
+                        ColorStateList.valueOf(Color.parseColor("#94A3B8"))
+                }
+                else -> {
+                    itemBinding.tvRoomStatusBadge.text = "Còn chỗ"
+                    itemBinding.tvRoomStatusBadge.setBackgroundColor(Color.parseColor("#E8F8EE"))
+                    itemBinding.tvRoomStatusBadge.setTextColor(Color.parseColor("#16A34A"))
+                    itemBinding.pbRoomCapacity.progressTintList =
+                        ColorStateList.valueOf(Color.parseColor("#1D63ED"))
+                }
+            }
+
+            if (room.isMaintenance) {
+                itemBinding.layoutRoomAvatars.visibility = View.GONE
+                itemBinding.tvRoomMembers.visibility = View.VISIBLE
+                itemBinding.tvRoomMembers.text = room.note.ifBlank { "Đang bảo trì" }
             } else {
-                "Thành viên: " + room.members.joinToString(", ") { it.fullName }
+                itemBinding.tvRoomMembers.visibility = View.GONE
+                itemBinding.layoutRoomAvatars.visibility = View.VISIBLE
+                renderAvatars(room.memberInitials, room.extraCount)
+            }
+
+            itemBinding.root.setOnClickListener { onItemClick(room) }
+        }
+
+        private fun renderAvatars(initialsList: List<String>, extraCount: Int) {
+            val container = itemBinding.layoutRoomAvatars
+            container.removeAllViews()
+            val ctx = container.context
+            val d = ctx.resources.displayMetrics.density
+            val sizePx = (24 * d).toInt()
+
+            initialsList.forEachIndexed { idx, code ->
+                val tv = TextView(ctx).apply {
+                    text = code
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.parseColor("#1D63ED"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
+                    paint.isFakeBoldText = true
+                    setBackgroundResource(R.drawable.bg_circle_soft_blue)
+                    layoutParams = LinearLayout.LayoutParams(sizePx, sizePx).apply {
+                        if (idx > 0) marginStart = (-4 * d).toInt()
+                    }
+                }
+                container.addView(tv)
+            }
+
+            if (extraCount > 0) {
+                val tvExtra = TextView(ctx).apply {
+                    text = "+$extraCount"
+                    setTextColor(Color.parseColor("#64748B"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        marginStart = (6 * d).toInt()
+                    }
+                }
+                container.addView(tvExtra)
             }
         }
     }
