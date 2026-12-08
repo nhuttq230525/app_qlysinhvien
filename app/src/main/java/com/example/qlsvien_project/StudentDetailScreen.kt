@@ -6,7 +6,6 @@ import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
 import com.example.qlsvien_project.databinding.LayoutStudentDetailBinding
-import com.google.firebase.firestore.FirebaseFirestore
 
 private var pendingDetailStudent: Student? = null
 
@@ -53,7 +52,7 @@ fun bindStudentDetailScreen(activity: MainActivity) {
     val initialStudent: Student = pendingDetailStudent ?: defaultDetailStudent()
     val customDob = "12/08/2004"
     val customAddress = "42 Lê Lợi, P. Hải Châu I, Q. Hải Châu, Đà Nẵng"
-    val customEmergency = "Nguyễn Văn Hùng · Bố · 0912 345 678"
+    var currentEmergency = "Nguyễn Văn Hùng · Bố · 0912 345 678"
     val customCheckOut = "30/11/2026"
     val customMonthlyFee = 1_200_000L
 
@@ -91,7 +90,7 @@ fun bindStudentDetailScreen(activity: MainActivity) {
         binding.tvInfoPhone.text = student.phone.ifBlank { "0905 123 456" }
         binding.tvInfoEmail.text = student.email.ifBlank { "anh.nm22110345@sv.edu.vn" }
         binding.tvInfoAddress.text = customAddress
-        binding.tvInfoEmergency.text = customEmergency
+        binding.tvInfoEmergency.text = currentEmergency
 
         binding.tvStayBuildingFloor.text = "Tòa $buildingText / $floorText"
         binding.tvStayRoomBed.text = "$roomText / $bedText"
@@ -113,7 +112,12 @@ fun bindStudentDetailScreen(activity: MainActivity) {
                         (item.studentCode.isNotBlank() && item.studentCode == current.studentCode)
             }
             if (matched != null) {
-                renderStudent(matched)
+                val merged = if (matched.phone.isBlank() && current.phone.isNotBlank()) {
+                    matched.copy(phone = current.phone)
+                } else {
+                    matched
+                }
+                renderStudent(merged)
             }
         },
         onError = { /* giữ dữ liệu hiện tại nếu lỗi mạng */ }
@@ -183,7 +187,7 @@ fun bindStudentDetailScreen(activity: MainActivity) {
         }
         val etEmergency = EditText(activity).apply {
             hint = "Liên hệ khẩn cấp"
-            setText(customEmergency)
+            setText(currentEmergency)
         }
         container.addView(etPhone)
         container.addView(etEmergency)
@@ -193,33 +197,24 @@ fun bindStudentDetailScreen(activity: MainActivity) {
             .setView(container)
             .setPositiveButton("Lưu") { _, _ ->
                 val newPhone = etPhone.text.toString().trim().ifBlank { current.phone }
-                val newEmergency = etEmergency.text.toString().trim().ifBlank { customEmergency }
+                val newEmergency = etEmergency.text.toString().trim().ifBlank { currentEmergency }
 
-                val docId = current.id.ifBlank { current.studentCode }
-                if (docId.isBlank()) {
-                    activity.showToast("Không tìm thấy mã hồ sơ sinh viên để cập nhật")
-                    return@setPositiveButton
-                }
-
-                val updates = mapOf(
-                    "phone" to newPhone,
-                    "emergencyContact" to newEmergency
-                )
-
-                FirebaseFirestore.getInstance()
-                    .collection("students")
-                    .document(docId)
-                    .update(updates)
-                    .addOnSuccessListener {
+                activity.repository.updateStudentContact(
+                    student = current,
+                    phone = newPhone,
+                    emergencyContact = newEmergency,
+                    onSuccess = {
+                        currentEmergency = newEmergency
                         val updated = current.copy(phone = newPhone)
                         pendingDetailStudent = updated
                         binding.tvInfoPhone.text = newPhone
                         binding.tvInfoEmergency.text = newEmergency
                         activity.showToast("Đã lưu cập nhật lên Firebase")
-                    }
-                    .addOnFailureListener { e ->
+                    },
+                    onError = { e ->
                         activity.showToast(e.message ?: "Lỗi khi cập nhật lên Firebase")
                     }
+                )
             }
             .setNegativeButton("Hủy", null)
             .show()

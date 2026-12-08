@@ -208,4 +208,46 @@ class DormitoryRepository(
             .addOnSuccessListener { onSuccess() }
             .addOnFailureListener { onError(it) }
     }
+    fun DormitoryRepository.updateStudentContact(
+        student: Student,
+        phone: String,
+        emergencyContact: String,
+        onSuccess: () -> Unit,
+        onError: (Throwable) -> Unit
+    ) {
+        val db = com.google.firebase.firestore.FirebaseFirestore.getInstance()
+        val updates = mapOf(
+            "phone" to phone,
+            "emergencyContact" to emergencyContact
+        )
+        val collection = db.collection("students")
+
+        when {
+            student.id.isNotBlank() -> {
+                collection.document(student.id)
+                    .update(updates)
+                    .addOnSuccessListener { onSuccess() }
+                    .addOnFailureListener { onError(it) }
+            }
+            student.studentCode.isNotBlank() -> {
+                collection.whereEqualTo("studentCode", student.studentCode)
+                    .get()
+                    .addOnSuccessListener { snapshot ->
+                        val doc = snapshot.documents.firstOrNull()
+                        if (doc != null) {
+                            doc.reference.update(updates)
+                                .addOnSuccessListener { onSuccess() }
+                                .addOnFailureListener { onError(it) }
+                        } else {
+                            collection.document(student.studentCode)
+                                .set(updates, com.google.firebase.firestore.SetOptions.merge())
+                                .addOnSuccessListener { onSuccess() }
+                                .addOnFailureListener { onError(it) }
+                        }
+                    }
+                    .addOnFailureListener { onError(it) }
+            }
+            else -> onError(IllegalArgumentException("Không tìm thấy mã hồ sơ sinh viên để cập nhật"))
+        }
+    }
 }
