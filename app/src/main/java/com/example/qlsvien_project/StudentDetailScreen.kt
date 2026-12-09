@@ -6,6 +6,8 @@ import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
 import com.example.qlsvien_project.databinding.LayoutStudentDetailBinding
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
 
 private var pendingDetailStudent: Student? = null
 
@@ -199,22 +201,57 @@ fun bindStudentDetailScreen(activity: MainActivity) {
                 val newPhone = etPhone.text.toString().trim().ifBlank { current.phone }
                 val newEmergency = etEmergency.text.toString().trim().ifBlank { currentEmergency }
 
-                activity.repository.updateStudentContact(
-                    student = current,
-                    phone = newPhone,
-                    emergencyContact = newEmergency,
-                    onSuccess = {
-                        currentEmergency = newEmergency
-                        val updated = current.copy(phone = newPhone)
-                        pendingDetailStudent = updated
-                        binding.tvInfoPhone.text = newPhone
-                        binding.tvInfoEmergency.text = newEmergency
-                        activity.showToast("Đã lưu cập nhật lên Firebase")
-                    },
-                    onError = { e ->
-                        activity.showToast(e.message ?: "Lỗi khi cập nhật lên Firebase")
-                    }
+                val db = FirebaseFirestore.getInstance()
+                val collection = db.collection("students")
+                val updates = mapOf(
+                    "phone" to newPhone,
+                    "emergencyContact" to newEmergency
                 )
+
+                val onSaved = {
+                    currentEmergency = newEmergency
+                    val updated = current.copy(phone = newPhone)
+                    pendingDetailStudent = updated
+                    binding.tvInfoPhone.text = newPhone
+                    binding.tvInfoEmergency.text = newEmergency
+                    activity.showToast("Đã lưu cập nhật lên Firebase")
+                }
+
+                when {
+                    current.id.isNotBlank() -> {
+                        collection.document(current.id)
+                            .update(updates)
+                            .addOnSuccessListener { onSaved() }
+                            .addOnFailureListener { e ->
+                                activity.showToast(e.message ?: "Lỗi khi cập nhật lên Firebase")
+                            }
+                    }
+                    current.studentCode.isNotBlank() -> {
+                        collection.whereEqualTo("studentCode", current.studentCode)
+                            .get()
+                            .addOnSuccessListener { snapshot ->
+                                val doc = snapshot.documents.firstOrNull()
+                                if (doc != null) {
+                                    doc.reference.update(updates)
+                                        .addOnSuccessListener { onSaved() }
+                                        .addOnFailureListener { e ->
+                                            activity.showToast(e.message ?: "Lỗi khi cập nhật lên Firebase")
+                                        }
+                                } else {
+                                    collection.document(current.studentCode)
+                                        .set(updates, SetOptions.merge())
+                                        .addOnSuccessListener { onSaved() }
+                                        .addOnFailureListener { e ->
+                                            activity.showToast(e.message ?: "Lỗi khi cập nhật lên Firebase")
+                                        }
+                                }
+                            }
+                            .addOnFailureListener { e ->
+                                activity.showToast(e.message ?: "Lỗi khi cập nhật lên Firebase")
+                            }
+                    }
+                    else -> activity.showToast("Không tìm thấy mã hồ sơ sinh viên để cập nhật")
+                }
             }
             .setNegativeButton("Hủy", null)
             .show()
