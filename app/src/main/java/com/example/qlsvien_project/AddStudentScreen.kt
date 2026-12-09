@@ -10,6 +10,58 @@ import com.example.qlsvien_project.databinding.LayoutAddStudentBinding
 import java.util.Calendar
 import java.util.Locale
 
+private fun DormRoom.addScreenRoomCode(): String {
+    for (prop in listOf("roomCode", "code", "name", "title")) {
+        runCatching {
+            val field = this::class.java.getDeclaredField(prop)
+            field.isAccessible = true
+            val v = field.get(this)?.toString().orEmpty()
+            if (v.isNotBlank()) return v
+        }
+    }
+    return id
+}
+
+private fun DormRoom.addScreenOccupied(): Int {
+    for (prop in listOf("occupied", "currentOccupants", "occupiedBeds", "currentCount")) {
+        runCatching {
+            val field = this::class.java.getDeclaredField(prop)
+            field.isAccessible = true
+            val v = field.get(this)
+            if (v is Int) return v
+            if (v is Long) return v.toInt()
+        }
+    }
+    return 0
+}
+
+private fun DormRoom.addScreenStatus(): String {
+    for (prop in listOf("status", "state", "roomStatus")) {
+        runCatching {
+            val field = this::class.java.getDeclaredField(prop)
+            field.isAccessible = true
+            val v = field.get(this)?.toString().orEmpty()
+            if (v.isNotBlank()) return v
+        }
+    }
+    return ""
+}
+
+private fun validateRoomBeforeAddStudent(room: DormRoom?, roomCode: String): String? {
+    if (roomCode.isBlank()) return null
+    if (room == null) return null
+
+    val statusLower = room.addScreenStatus().trim().lowercase()
+    if (statusLower.contains("bảo trì")) {
+        return "Phòng ${room.addScreenRoomCode()} đang bảo trì, không thể thêm sinh viên"
+    }
+    val occupied = room.addScreenOccupied()
+    if (statusLower.contains("đầy") || (room.capacity > 0 && occupied >= room.capacity)) {
+        return "Phòng ${room.addScreenRoomCode()} đã đầy (${occupied}/${room.capacity}), vui lòng chọn phòng khác"
+    }
+    return null
+}
+
 fun bindAddStudentScreen(activity: MainActivity) {
     val binding = LayoutAddStudentBinding.inflate(
         LayoutInflater.from(activity),
@@ -17,6 +69,7 @@ fun bindAddStudentScreen(activity: MainActivity) {
         true
     )
 
+    var cachedRooms: List<DormRoom> = emptyList()
     var selectedGender = "Nữ"
     var selectedRelation = "Bố"
     var selectedBuilding = "A"
@@ -147,6 +200,20 @@ fun bindAddStudentScreen(activity: MainActivity) {
             .show()
     }
 
+    val roomListener = activity.repository.listenRooms(
+        onResult = { rooms ->
+            cachedRooms = rooms
+        },
+        onError = {}
+    )
+
+    binding.root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) = Unit
+        override fun onViewDetachedFromWindow(v: View) {
+            roomListener.remove()
+        }
+    })
+
     val goBack = {
         activity.navigateTo(DormitoryScreen.STUDENTS)
     }
@@ -162,6 +229,18 @@ fun bindAddStudentScreen(activity: MainActivity) {
         if (studentCode.isEmpty() || fullName.isEmpty() || phone.isEmpty()) {
             activity.showToast("Vui lòng nhập đầy đủ MSSV, Họ tên và SĐT")
             scrollToTarget(binding.cardPersonalInfo)
+            return@setOnClickListener
+        }
+
+        val targetRoom = cachedRooms.firstOrNull {
+            it.addScreenRoomCode().equals(roomCode, ignoreCase = true)
+        }
+        val roomError = validateRoomBeforeAddStudent(targetRoom, roomCode)
+        if (roomError != null) {
+            binding.etRoomCode.error = roomError
+            binding.etRoomCode.requestFocus()
+            activity.showToast(roomError)
+            scrollToTarget(binding.cardRoomAssignment)
             return@setOnClickListener
         }
 

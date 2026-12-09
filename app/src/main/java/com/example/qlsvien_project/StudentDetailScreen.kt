@@ -4,7 +4,6 @@ import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.view.LayoutInflater
-import android.view.View
 import android.widget.ArrayAdapter
 import androidx.core.content.ContextCompat
 import com.example.qlsvien_project.databinding.DialogAdminEditStudentBinding
@@ -26,9 +25,69 @@ private fun detailInitials(fullName: String): String {
     return (parts.first().take(1) + parts.last().take(1)).uppercase()
 }
 
+private fun DormRoom.extractCode(): String {
+    for (prop in listOf("roomCode", "code", "name", "title")) {
+        runCatching {
+            val field = this::class.java.getDeclaredField(prop)
+            field.isAccessible = true
+            val v = field.get(this)?.toString().orEmpty()
+            if (v.isNotBlank()) return v
+        }
+    }
+    return id
+}
+
+private fun DormRoom.extractOccupied(): Int {
+    for (prop in listOf("occupied", "currentOccupants", "occupiedBeds", "currentCount")) {
+        runCatching {
+            val field = this::class.java.getDeclaredField(prop)
+            field.isAccessible = true
+            val v = field.get(this)
+            if (v is Int) return v
+            if (v is Long) return v.toInt()
+        }
+    }
+    return 0
+}
+
+private fun DormRoom.extractStatus(): String {
+    for (prop in listOf("status", "state", "roomStatus")) {
+        runCatching {
+            val field = this::class.java.getDeclaredField(prop)
+            field.isAccessible = true
+            val v = field.get(this)?.toString().orEmpty()
+            if (v.isNotBlank()) return v
+        }
+    }
+    return ""
+}
+
+private fun checkRoomAvailabilityError(
+    room: DormRoom?,
+    roomCodeInput: String,
+    previousRoomCode: String
+): String? {
+    if (roomCodeInput.isBlank()) return null
+    if (previousRoomCode.isNotBlank() && roomCodeInput.equals(previousRoomCode, ignoreCase = true)) {
+        return null
+    }
+    if (room == null) return null
+
+    val statusLower = room.extractStatus().trim().lowercase()
+    if (statusLower.contains("bảo trì")) {
+        return "Phòng ${room.extractCode()} đang bảo trì, không thể nhận sinh viên"
+    }
+    val occupied = room.extractOccupied()
+    if (statusLower.contains("đầy") || (room.capacity > 0 && occupied >= room.capacity)) {
+        return "Phòng ${room.extractCode()} đã đầy (${occupied}/${room.capacity}), vui lòng chọn phòng khác"
+    }
+    return null
+}
+
 private fun openAdminEditStudentDialog(
     activity: MainActivity,
     student: Student?,
+    rooms: List<DormRoom>,
     onSaved: (Student) -> Unit
 ) {
     val dialogBinding = DialogAdminEditStudentBinding.inflate(LayoutInflater.from(activity))
@@ -98,6 +157,19 @@ private fun openAdminEditStudentDialog(
         if (newName.isBlank()) {
             dialogBinding.etEditFullName.error = "Vui lòng nhập họ và tên"
             dialogBinding.etEditFullName.requestFocus()
+            return@setOnClickListener
+        }
+
+        val targetRoom = rooms.firstOrNull { it.extractCode().equals(newRoom, ignoreCase = true) }
+        val roomError = checkRoomAvailabilityError(
+            room = targetRoom,
+            roomCodeInput = newRoom,
+            previousRoomCode = currentRoom
+        )
+        if (roomError != null) {
+            dialogBinding.etEditRoomCode.error = roomError
+            dialogBinding.etEditRoomCode.requestFocus()
+            activity.showToast(roomError)
             return@setOnClickListener
         }
 
@@ -187,6 +259,7 @@ fun bindStudentDetailScreen(activity: MainActivity) {
     )
 
     var currentStudent: Student? = pendingDetailStudent
+    var cachedRooms: List<DormRoom> = emptyList()
 
     fun activeStudent(): Student? = pendingDetailStudent ?: currentStudent
 
@@ -259,14 +332,14 @@ fun bindStudentDetailScreen(activity: MainActivity) {
 
     val studentListener = activity.repository.listenStudents(
         onResult = { list ->
-            val current = activeStudent()
-            val matched = if (current != null) {
-                list.firstOrNull { item ->
-                    (item.id.isNotBlank() && item.id == current.id) ||
-                            (item.studentCode.isNotBlank() && item.studentCode == current.studentCode)
-                }
-            } else {
-                list.firstOrNull()
+            val current = activeStudent() ?: return@listenStudents
+            val matched = list.firstOrNull { item ->
+                (item.id.isNotBlank() && current.id.isNotBlank() && item.id == current.id) ||
+                        (item.studentCode.isNotBlank() && current.studentCode.isNotBlank() &&
+                                item.studentCode.equals(current.studentCode, ignoreCase = true)) ||
+                        (item.id.isBlank() && item.studentCode.isBlank() &&
+                                current.fullName.isNotBlank() &&
+                                item.fullName.equals(current.fullName, ignoreCase = true))
             }
 
             if (matched != null) {
@@ -276,10 +349,16 @@ fun bindStudentDetailScreen(activity: MainActivity) {
         onError = { /* giữ dữ liệu hiện tại nếu lỗi mạng */ }
     )
 
-    binding.root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-        override fun onViewAttachedToWindow(v: View) = Unit
-        override fun onViewDetachedFromWindow(v: View) {
+    val roomListener = activity.repository.listenRooms(
+        onResult = { cachedRooms = it },
+        onError = {}
+    )
+
+    binding.root.addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: android.view.View) = Unit
+        override fun onViewDetachedFromWindow(v: android.view.View) {
             studentListener.remove()
+            roomListener.remove()
         }
     })
 
@@ -331,6 +410,7 @@ fun bindStudentDetailScreen(activity: MainActivity) {
         openAdminEditStudentDialog(
             activity = activity,
             student = activeStudent(),
+            rooms = cachedRooms,
             onSaved = { updated ->
                 renderStudent(updated)
             }

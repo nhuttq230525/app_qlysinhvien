@@ -76,7 +76,6 @@ class DormitoryRepository(
         onError: (Exception) -> Unit = {}
     ): ListenerRegistration {
         return studentsCollection
-            .orderBy("createdAt", Query.Direction.DESCENDING)
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
                     onError(error)
@@ -84,11 +83,10 @@ class DormitoryRepository(
                 }
                 val list = snapshot?.documents?.mapNotNull { doc ->
                     doc.toObject(Student::class.java)?.copy(id = doc.id)
-                }.orEmpty()
+                }?.sortedByDescending { it.createdAt }.orEmpty()
                 onResult(list)
             }
     }
-
     fun endStudentStay(
         studentId: String,
         reason: String = "",

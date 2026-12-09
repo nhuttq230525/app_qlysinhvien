@@ -28,9 +28,11 @@ fun bindStudentListScreen(activity: MainActivity) {
 
     val adapter = StudentAdapter(
         onProfileClick = { student ->
+            setSelectedStudentForDetail(student)
             activity.navigateTo(DormitoryScreen.STUDENT_DETAIL)
         },
         onTransferClick = { student ->
+            setSelectedStudentForDetail(student)
             activity.navigateTo(DormitoryScreen.TRANSFER_ROOM)
         },
         onEndStayClick = { student ->

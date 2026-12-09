@@ -155,6 +155,17 @@ fun bindTransferRoomScreen(activity: MainActivity) {
                 )
             )
             activity.showToast("Đã duyệt chuyển phòng cho ${req.studentName}")
+            if (matchedStudent != null) {
+                setSelectedStudentForDetail(
+                    matchedStudent.copy(
+                        roomCode = req.newRoomCode,
+                        bedCode = req.newBedCode,
+                        building = targetBuilding,
+                        floor = targetFloor
+                    )
+                )
+            }
+            activity.navigateTo(DormitoryScreen.STAY_TIMELINE)
         }.addOnFailureListener { e ->
             activity.showToast(e.message ?: "Không thể duyệt yêu cầu chuyển phòng")
         }
