@@ -7,59 +7,202 @@ import android.view.LayoutInflater
 import android.view.View
 import android.widget.TextView
 import com.example.qlsvien_project.databinding.LayoutAddStudentBinding
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FirebaseFirestore
 import java.util.Calendar
 import java.util.Locale
 
-private fun DormRoom.addScreenRoomCode(): String {
-    for (prop in listOf("roomCode", "code", "name", "title")) {
-        runCatching {
-            val field = this::class.java.getDeclaredField(prop)
-            field.isAccessible = true
-            val v = field.get(this)?.toString().orEmpty()
-            if (v.isNotBlank()) return v
-        }
-    }
-    return id
+private val ALLOWED_BUILDINGS = setOf("A", "B", "C")
+
+private fun String.normalizeRoomKey(): String {
+    return this.trim().uppercase().replace("-", "").replace(" ", "")
 }
 
-private fun DormRoom.addScreenOccupied(): Int {
-    for (prop in listOf("occupied", "currentOccupants", "occupiedBeds", "currentCount")) {
+private fun extractBuildingPrefix(roomCode: String, fallbackBuilding: String): String {
+    val clean = roomCode.trim().uppercase()
+    if (clean.isNotEmpty() && clean[0].isLetter()) {
+        return clean[0].toString()
+    }
+    return fallbackBuilding.trim().uppercase()
+}
+
+private fun Any?.toIntSafe(): Int {
+    return when (this) {
+        is Int -> this
+        is Long -> this.toInt()
+        is Double -> this.toInt()
+        is Float -> this.toInt()
+        is Number -> this.toInt()
+        is String -> this.trim().toIntOrNull() ?: 0
+        else -> 0
+    }
+}
+
+private fun DormRoom.allRoomKeys(): List<String> {
+    val keys = mutableListOf<String>()
+    runCatching {
+        if (id.isNotBlank()) keys.add(id.normalizeRoomKey())
+    }
+    for (field in this::class.java.declaredFields) {
+        runCatching {
+            field.isAccessible = true
+            val v = field.get(this)
+            if (v is String && v.isNotBlank()) {
+                keys.add(v.normalizeRoomKey())
+            }
+        }
+    }
+    return keys.filter { it.isNotEmpty() }.distinct()
+}
+
+private fun DormRoom.matchesNormalizedCode(normalizedTarget: String): Boolean {
+    if (normalizedTarget.isBlank()) return false
+    return allRoomKeys().contains(normalizedTarget)
+}
+
+private fun DormRoom.displayRoomCode(fallback: String): String {
+    for (prop in listOf("roomCode", "code", "name", "title", "roomId")) {
         runCatching {
             val field = this::class.java.getDeclaredField(prop)
             field.isAccessible = true
-            val v = field.get(this)
-            if (v is Int) return v
-            if (v is Long) return v.toInt()
+            val v = field.get(this)?.toString()?.trim().orEmpty()
+            if (v.isNotEmpty()) return v
+        }
+    }
+    return id.ifBlank { fallback }
+}
+
+private fun DormRoom.extractOccupied(activeStudentsInRoom: Int): Int {
+    var maxVal = activeStudentsInRoom
+    for (field in this::class.java.declaredFields) {
+        runCatching {
+            val nameLower = field.name.lowercase()
+            if (
+                nameLower.contains("occup") ||
+                nameLower.contains("count") ||
+                nameLower.contains("current") ||
+                nameLower.contains("bed")
+            ) {
+                field.isAccessible = true
+                val v = field.get(this).toIntSafe()
+                if (v > maxVal) maxVal = v
+            }
+        }
+    }
+    return maxVal
+}
+
+private fun DormRoom.extractCapacity(): Int {
+    val direct = runCatching { this.capacity }.getOrDefault(0)
+    if (direct > 0) return direct
+    for (field in this::class.java.declaredFields) {
+        runCatching {
+            val nameLower = field.name.lowercase()
+            if (nameLower.contains("cap") || nameLower.contains("max") || nameLower.contains("total")) {
+                field.isAccessible = true
+                val v = field.get(this).toIntSafe()
+                if (v > 0) return v
+            }
         }
     }
     return 0
 }
 
-private fun DormRoom.addScreenStatus(): String {
-    for (prop in listOf("status", "state", "roomStatus")) {
+private fun DormRoom.extractStatusText(): String {
+    val parts = mutableListOf<String>()
+    val maintFlag = runCatching { this.isMaintenance }.getOrDefault(false)
+    if (maintFlag) parts.add("bảo trì")
+
+    for (field in this::class.java.declaredFields) {
         runCatching {
-            val field = this::class.java.getDeclaredField(prop)
-            field.isAccessible = true
-            val v = field.get(this)?.toString().orEmpty()
-            if (v.isNotBlank()) return v
+            val nameLower = field.name.lowercase()
+            if (
+                nameLower.contains("status") ||
+                nameLower.contains("state") ||
+                nameLower.contains("note") ||
+                nameLower.contains("reason") ||
+                nameLower.contains("maint")
+            ) {
+                field.isAccessible = true
+                val v = field.get(this)?.toString()?.trim().orEmpty()
+                if (v.isNotEmpty()) parts.add(v)
+            }
         }
     }
-    return ""
+    return parts.joinToString(" ")
 }
 
-private fun validateRoomBeforeAddStudent(room: DormRoom?, roomCode: String): String? {
+private fun validateRoomBeforeAddStudent(
+    room: DormRoom?,
+    roomCode: String,
+    activeStudentsInRoom: Int
+): String? {
     if (roomCode.isBlank()) return null
-    if (room == null) return null
 
-    val statusLower = room.addScreenStatus().trim().lowercase()
-    if (statusLower.contains("bảo trì")) {
-        return "Phòng ${room.addScreenRoomCode()} đang bảo trì, không thể thêm sinh viên"
+    if (room == null) {
+        return "Phòng $roomCode chưa có trên hệ thống, vui lòng tạo phòng trước"
     }
-    val occupied = room.addScreenOccupied()
-    if (statusLower.contains("đầy") || (room.capacity > 0 && occupied >= room.capacity)) {
-        return "Phòng ${room.addScreenRoomCode()} đã đầy (${occupied}/${room.capacity}), vui lòng chọn phòng khác"
+
+    val codeDisplay = room.displayRoomCode(roomCode)
+    val statusLower = room.extractStatusText().lowercase()
+
+    if (statusLower.contains("bảo trì") || statusLower.contains("sửa")) {
+        return "Phòng $codeDisplay đang bảo trì, không thể thêm sinh viên"
     }
+
+    val occupied = room.extractOccupied(activeStudentsInRoom)
+    val capacity = room.extractCapacity()
+    if (statusLower.contains("đầy") || statusLower.contains("full") || (capacity > 0 && occupied >= capacity)) {
+        return "Phòng $codeDisplay đã đầy ($occupied/$capacity), vui lòng chọn phòng khác"
+    }
+
     return null
+}
+
+private fun DocumentSnapshot.matchesNormalizedCode(normalizedTarget: String): Boolean {
+    if (normalizedTarget.isBlank()) return false
+    if (id.normalizeRoomKey() == normalizedTarget) return true
+    return data?.values.orEmpty().any { v ->
+        v is String && v.normalizeRoomKey() == normalizedTarget
+    }
+}
+
+private fun DocumentSnapshot.extractIntByKeys(keys: List<String>): Int {
+    for (key in keys) {
+        val raw = get(key)
+        if (raw != null) {
+            val parsed = raw.toIntSafe()
+            if (parsed > 0 || raw is Number) return parsed
+        }
+    }
+    for ((k, v) in data.orEmpty()) {
+        val kl = k.lowercase()
+        if (keys.any { kl.contains(it.lowercase()) }) {
+            val parsed = v.toIntSafe()
+            if (parsed > 0 || v is Number) return parsed
+        }
+    }
+    return 0
+}
+
+private fun DocumentSnapshot.extractStatusString(): String {
+    val parts = mutableListOf<String>()
+    if (getBoolean("isMaintenance") == true) {
+        parts.add("bảo trì")
+    }
+    for ((k, v) in data.orEmpty()) {
+        val kl = k.lowercase()
+        if (
+            kl.contains("status") ||
+            kl.contains("state") ||
+            kl.contains("note") ||
+            kl.contains("maint")
+        ) {
+            val s = v?.toString()?.trim().orEmpty()
+            if (s.isNotEmpty()) parts.add(s)
+        }
+    }
+    return parts.joinToString(" ")
 }
 
 fun bindAddStudentScreen(activity: MainActivity) {
@@ -70,6 +213,7 @@ fun bindAddStudentScreen(activity: MainActivity) {
     )
 
     var cachedRooms: List<DormRoom> = emptyList()
+    var cachedStudents: List<Student> = emptyList()
     var selectedGender = "Nữ"
     var selectedRelation = "Bố"
     var selectedBuilding = "A"
@@ -116,6 +260,60 @@ fun bindAddStudentScreen(activity: MainActivity) {
         ).show()
     }
 
+    fun showRoomValidationError(message: String) {
+        binding.btnSaveStudent.isEnabled = true
+        binding.etRoomCode.error = message
+        binding.etRoomCode.requestFocus()
+        activity.showToast(message)
+        scrollToTarget(binding.cardRoomAssignment)
+    }
+
+    fun submitStudentToRepository(
+        studentCode: String,
+        fullName: String,
+        phone: String,
+        roomCode: String,
+        buildingCode: String
+    ) {
+        binding.btnSaveStudent.isEnabled = false
+
+        val student = Student(
+            studentCode = studentCode,
+            fullName = fullName,
+            roomCode = roomCode,
+            phone = phone,
+            status = "Đang lưu trú",
+            birthDate = binding.tvBirthDate.text.toString().trim(),
+            gender = selectedGender,
+            majorClass = binding.etMajorClass.text.toString().trim(),
+            email = binding.etEmail.text.toString().trim(),
+            address = binding.etAddress.text.toString().trim(),
+            emergencyName = binding.etEmergencyName.text.toString().trim(),
+            emergencyRelation = selectedRelation,
+            emergencyPhone = binding.etEmergencyPhone.text.toString().trim(),
+            building = buildingCode,
+            floor = selectedFloor,
+            bedCode = selectedBed,
+            checkInDate = binding.tvCheckInDate.text.toString().trim(),
+            expiryDate = binding.tvExpiryDate.text.toString().trim(),
+            deposit = binding.etDeposit.text.toString().trim(),
+            note = binding.etNote.text.toString().trim()
+        )
+
+        activity.repository.addStudent(
+            student = student,
+            onSuccess = {
+                binding.btnSaveStudent.isEnabled = true
+                activity.showToast("Đã thêm sinh viên $fullName")
+                activity.navigateTo(DormitoryScreen.STUDENTS)
+            },
+            onError = { e ->
+                binding.btnSaveStudent.isEnabled = true
+                activity.showToast("Lỗi lưu sinh viên: ${e.message}")
+            }
+        )
+    }
+
     // Tab chuyển nhanh tới từng nhóm thẻ
     binding.tabSectionProfile.setOnClickListener {
         styleSectionTab(binding.tabSectionProfile, binding.tabSectionRoom, binding.tabSectionContract)
@@ -159,7 +357,7 @@ fun bindAddStudentScreen(activity: MainActivity) {
             .show()
     }
 
-    // Picker tòa nhà / tầng / giường
+    // Picker tòa nhà / tầng / giường (chỉ A, B, C)
     binding.tvBuildingPicker.setOnClickListener {
         val buildings = arrayOf("A", "B", "C")
         val labels = arrayOf("Tòa A", "Tòa B", "Tòa C")
@@ -207,10 +405,18 @@ fun bindAddStudentScreen(activity: MainActivity) {
         onError = {}
     )
 
+    val studentListener = activity.repository.listenStudents(
+        onResult = { students ->
+            cachedStudents = students
+        },
+        onError = {}
+    )
+
     binding.root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(v: View) = Unit
         override fun onViewDetachedFromWindow(v: View) {
             roomListener.remove()
+            studentListener.remove()
         }
     })
 
@@ -232,54 +438,79 @@ fun bindAddStudentScreen(activity: MainActivity) {
             return@setOnClickListener
         }
 
-        val targetRoom = cachedRooms.firstOrNull {
-            it.addScreenRoomCode().equals(roomCode, ignoreCase = true)
+        val buildingCode = extractBuildingPrefix(roomCode, selectedBuilding)
+        if (buildingCode !in ALLOWED_BUILDINGS) {
+            showRoomValidationError("Chỉ hỗ trợ tòa A, B, C (không hỗ trợ tòa $buildingCode)")
+            return@setOnClickListener
         }
-        val roomError = validateRoomBeforeAddStudent(targetRoom, roomCode)
-        if (roomError != null) {
-            binding.etRoomCode.error = roomError
-            binding.etRoomCode.requestFocus()
-            activity.showToast(roomError)
-            scrollToTarget(binding.cardRoomAssignment)
+
+        if (roomCode.isBlank()) {
+            submitStudentToRepository(studentCode, fullName, phone, roomCode, buildingCode)
             return@setOnClickListener
         }
 
         binding.btnSaveStudent.isEnabled = false
+        val normalizedTarget = roomCode.normalizeRoomKey()
 
-        val student = Student(
-            studentCode = studentCode,
-            fullName = fullName,
-            roomCode = roomCode,
-            phone = phone,
-            status = "Đang lưu trú",
-            birthDate = binding.tvBirthDate.text.toString().trim(),
-            gender = selectedGender,
-            majorClass = binding.etMajorClass.text.toString().trim(),
-            email = binding.etEmail.text.toString().trim(),
-            address = binding.etAddress.text.toString().trim(),
-            emergencyName = binding.etEmergencyName.text.toString().trim(),
-            emergencyRelation = selectedRelation,
-            emergencyPhone = binding.etEmergencyPhone.text.toString().trim(),
-            building = selectedBuilding,
-            floor = selectedFloor,
-            bedCode = selectedBed,
-            checkInDate = binding.tvCheckInDate.text.toString().trim(),
-            expiryDate = binding.tvExpiryDate.text.toString().trim(),
-            deposit = binding.etDeposit.text.toString().trim(),
-            note = binding.etNote.text.toString().trim()
-        )
+        val activeStudentsInRoom = cachedStudents.count { st ->
+            st.roomCode.normalizeRoomKey() == normalizedTarget &&
+                    !st.status.contains("kết thúc", ignoreCase = true) &&
+                    !st.status.contains("trả phòng", ignoreCase = true) &&
+                    !st.status.contains("rời", ignoreCase = true)
+        }
 
-        activity.repository.addStudent(
-            student = student,
-            onSuccess = {
-                binding.btnSaveStudent.isEnabled = true
-                activity.showToast("Đã thêm sinh viên $fullName")
-                activity.navigateTo(DormitoryScreen.STUDENTS)
-            },
-            onError = { e ->
-                binding.btnSaveStudent.isEnabled = true
-                activity.showToast("Lỗi lưu sinh viên: ${e.message}")
+        val cachedMatch = cachedRooms.firstOrNull { it.matchesNormalizedCode(normalizedTarget) }
+        if (cachedMatch != null) {
+            val roomError = validateRoomBeforeAddStudent(cachedMatch, roomCode, activeStudentsInRoom)
+            if (roomError != null) {
+                showRoomValidationError(roomError)
+                return@setOnClickListener
             }
-        )
+            submitStudentToRepository(studentCode, fullName, phone, roomCode, buildingCode)
+            return@setOnClickListener
+        }
+
+        FirebaseFirestore.getInstance()
+            .collection("rooms")
+            .get()
+            .addOnSuccessListener { snapshot ->
+                val matchedDoc = snapshot.documents.firstOrNull {
+                    it.matchesNormalizedCode(normalizedTarget)
+                }
+
+                if (matchedDoc == null) {
+                    showRoomValidationError("Phòng $roomCode chưa có trên hệ thống, vui lòng tạo phòng trước")
+                    return@addOnSuccessListener
+                }
+
+                val statusLower = matchedDoc.extractStatusString().lowercase()
+                val occupiedVal = maxOf(
+                    matchedDoc.extractIntByKeys(listOf("occupied", "count", "current", "bed")),
+                    activeStudentsInRoom
+                )
+                val capacityVal = matchedDoc.extractIntByKeys(listOf("capacity", "max", "total"))
+
+                if (statusLower.contains("bảo trì") || statusLower.contains("sửa")) {
+                    showRoomValidationError("Phòng $roomCode đang bảo trì, không thể thêm sinh viên")
+                    return@addOnSuccessListener
+                }
+
+                if (
+                    statusLower.contains("đầy") ||
+                    statusLower.contains("full") ||
+                    (capacityVal > 0 && occupiedVal >= capacityVal)
+                ) {
+                    showRoomValidationError(
+                        "Phòng $roomCode đã đầy ($occupiedVal/$capacityVal), vui lòng chọn phòng khác"
+                    )
+                    return@addOnSuccessListener
+                }
+
+                submitStudentToRepository(studentCode, fullName, phone, roomCode, buildingCode)
+            }
+            .addOnFailureListener { e ->
+                binding.btnSaveStudent.isEnabled = true
+                activity.showToast("Không kiểm tra được trạng thái phòng: ${e.message}")
+            }
     }
 }

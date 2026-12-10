@@ -101,8 +101,8 @@ class MonthlyRevenueBarChartView @JvmOverloads constructor(
 ) : View(context, attrs) {
 
     private val months = listOf("T6", "T7", "T8", "T9", "T10", "T11")
-    private var values = listOf(330f, 345f, 365f, 380f, 392f, 415f)
-    private val maxValue = 450f
+    private var values = listOf(0f, 0f, 0f, 0f, 0f, 0f)
+    private val baseMaxValue = 450f
 
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#EEF2F6")
@@ -127,7 +127,7 @@ class MonthlyRevenueBarChartView @JvmOverloads constructor(
 
     fun setMonthlyValues(newValues: List<Float>) {
         if (newValues.size == months.size) {
-            values = newValues
+            values = newValues.map { it.coerceAtLeast(0f) }
             invalidate()
         }
     }
@@ -144,9 +144,12 @@ class MonthlyRevenueBarChartView @JvmOverloads constructor(
         val chartBottom = height - bottomLabelHeight
         val chartHeight = (chartBottom - topPadding).coerceAtLeast(1f)
 
+        val dataMax = values.maxOrNull() ?: 0f
+        val effectiveMax = if (dataMax > 10f) maxOf(baseMaxValue, dataMax * 1.15f) else 10f
+
         // Đường kẻ ngang 0, 200, 400
         listOf(0f, 200f, 400f).forEach { level ->
-            val y = chartBottom - (level / maxValue).coerceIn(0f, 1f) * chartHeight
+            val y = chartBottom - (level / baseMaxValue).coerceIn(0f, 1f) * chartHeight
             canvas.drawLine(leftAxisWidth, y, width.toFloat(), y, gridPaint)
             val text = if (level == 0f) "0" else level.toInt().toString()
             canvas.drawText(text, 0f, y + 3.5f * d, axisTextPaint)
@@ -159,7 +162,8 @@ class MonthlyRevenueBarChartView @JvmOverloads constructor(
 
         months.forEachIndexed { index, monthLabel ->
             val rawVal = values.getOrElse(index) { 0f }.coerceAtLeast(0f)
-            val barHeight = (rawVal / maxValue).coerceIn(0.08f, 1f) * chartHeight
+            val ratio = if (rawVal <= 0f) 0.02f else (rawVal / effectiveMax).coerceIn(0.08f, 1f)
+            val barHeight = ratio * chartHeight
             val centerX = leftAxisWidth + slotWidth * index + slotWidth / 2f
             val left = centerX - barWidth / 2f
             val right = centerX + barWidth / 2f
@@ -167,7 +171,8 @@ class MonthlyRevenueBarChartView @JvmOverloads constructor(
 
             barRect.set(left, top, right, chartBottom)
             val radius = 7f * d
-            val paint = if (index == months.lastIndex) activeBarPaint else inactiveBarPaint
+            val isHighlighted = index == months.lastIndex || rawVal > 0f
+            val paint = if (isHighlighted) activeBarPaint else inactiveBarPaint
             canvas.drawRoundRect(barRect, radius, radius, paint)
 
             axisTextPaint.textAlign = Paint.Align.CENTER

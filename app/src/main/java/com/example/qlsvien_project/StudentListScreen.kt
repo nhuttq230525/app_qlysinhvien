@@ -2,6 +2,7 @@ package com.example.qlsvien_project
 
 import android.app.AlertDialog
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.LayoutInflater
@@ -10,6 +11,7 @@ import android.view.ViewGroup
 import android.widget.TextView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.example.qlsvien_project.databinding.DialogStudentQuickActionBinding
 import com.example.qlsvien_project.databinding.ItemStudentBinding
 import com.example.qlsvien_project.databinding.LayoutStudentListBinding
 
@@ -31,6 +33,15 @@ fun bindStudentListScreen(activity: MainActivity) {
             setSelectedStudentForDetail(student)
             activity.navigateTo(DormitoryScreen.STUDENT_DETAIL)
         },
+        onCreateInvoiceClick = { student ->
+            val studentId = student.id.ifBlank { student.studentCode.ifBlank { student.fullName } }
+            showCreateInvoiceDialog(
+                activity = activity,
+                studentId = studentId,
+                studentName = student.fullName,
+                roomCode = student.roomCode
+            )
+        },
         onTransferClick = { student ->
             setSelectedStudentForDetail(student)
             activity.navigateTo(DormitoryScreen.TRANSFER_ROOM)
@@ -43,6 +54,7 @@ fun bindStudentListScreen(activity: MainActivity) {
                     activity.repository.endStudentStay(
                         studentId = student.id,
                         reason = reason,
+                        previousRoomCode = student.roomCode,
                         onSuccess = {
                             activity.showToast("Đã kết thúc lưu trú cho ${student.fullName}")
                         },
@@ -208,6 +220,7 @@ private fun makeStudentInitials(fullName: String): String {
 
 private class StudentAdapter(
     private val onProfileClick: (Student) -> Unit,
+    private val onCreateInvoiceClick: (Student) -> Unit,
     private val onTransferClick: (Student) -> Unit,
     private val onEndStayClick: (Student) -> Unit
 ) : RecyclerView.Adapter<StudentAdapter.StudentViewHolder>() {
@@ -240,6 +253,7 @@ private class StudentAdapter(
 
         fun bind(student: Student) {
             val roomDisplay = student.roomCode.ifBlank { "Chưa xếp" }
+            val bedDisplay = student.bedCode.ifBlank { "Giường 01" }
             val isEnded = student.status == "Đã trả phòng" || student.status == "Đã kết thúc"
 
             itemBinding.tvStudentAvatar.text = makeStudentInitials(student.fullName)
@@ -247,7 +261,7 @@ private class StudentAdapter(
             itemBinding.tvStudentCode.text = "MSSV ${student.studentCode}"
             itemBinding.tvStudentInfo.text = "Phòng: $roomDisplay · SĐT: ${student.phone}"
             itemBinding.tvStudentRoomLine.text =
-                if (student.roomCode.isBlank()) "Chưa phân phòng" else "$roomDisplay · Giường 01"
+                if (student.roomCode.isBlank()) "Chưa phân phòng" else "$roomDisplay · $bedDisplay"
 
             if (isEnded) {
                 itemBinding.tvStudentStatus.text = "Đã kết thúc"
@@ -268,7 +282,32 @@ private class StudentAdapter(
             }
 
             itemBinding.btnViewProfile.setOnClickListener { onProfileClick(student) }
-            itemBinding.root.setOnClickListener { onProfileClick(student) }
+            itemBinding.root.setOnClickListener {
+                val quickBinding = DialogStudentQuickActionBinding
+                    .inflate(LayoutInflater.from(itemBinding.root.context))
+                quickBinding.tvQuickStudentName.text = student.fullName
+                quickBinding.tvQuickStudentRoom.text = "Phòng $roomDisplay · Chọn thao tác"
+
+                val quickDialog = AlertDialog.Builder(itemBinding.root.context)
+                    .setView(quickBinding.root)
+                    .create()
+                quickDialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+                quickBinding.btnQuickProfile.setOnClickListener {
+                    quickDialog.dismiss()
+                    onProfileClick(student)
+                }
+                quickBinding.btnQuickCreateInvoice.setOnClickListener {
+                    quickDialog.dismiss()
+                    onCreateInvoiceClick(student)
+                }
+
+                quickDialog.show()
+                quickDialog.window?.setLayout(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            }
             itemBinding.btnTransferRoom.setOnClickListener { onTransferClick(student) }
             itemBinding.btnEndStay.setOnClickListener { onEndStayClick(student) }
         }

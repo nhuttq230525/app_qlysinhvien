@@ -6,14 +6,23 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.drawable.ColorDrawable
+import android.text.Editable
+import android.text.TextWatcher
 import android.util.AttributeSet
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.example.qlsvien_project.databinding.DialogCreateInvoiceBinding
 import com.example.qlsvien_project.databinding.ItemInvoiceBinding
 import com.example.qlsvien_project.databinding.LayoutFinanceBinding
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
 
 enum class FinanceInvoiceStatus {
     UNPAID,
@@ -30,10 +39,11 @@ data class DormInvoice(
     val roomFee: Long,
     val electricFee: Long,
     val waterFee: Long,
+    val otherFee: Long = 0L,
     val paidAmount: Long,
     val status: FinanceInvoiceStatus
 ) {
-    val totalFee: Long get() = roomFee + electricFee + waterFee
+    val totalFee: Long get() = roomFee + electricFee + waterFee + otherFee
     val remainingAmount: Long get() = (totalFee - paidAmount).coerceAtLeast(0L)
 }
 
@@ -42,6 +52,7 @@ private fun formatInvoiceVnd(amount: Long): String {
     val digits = safe.toString().reversed().chunked(3).joinToString(".").reversed()
     return "$digits đ"
 }
+
 class FinanceRevenueBarChartView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null
@@ -105,6 +116,7 @@ class FinanceRevenueBarChartView @JvmOverloads constructor(
         }
     }
 }
+
 class InvoiceQrPatternView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null
@@ -128,7 +140,6 @@ class InvoiceQrPatternView @JvmOverloads constructor(
         val cell = size / grid
         val hash = seedText.fold(17) { acc, ch -> acc * 31 + ch.code }
 
-        // 3 góc định vị đặc trưng của QR minh họa
         drawFinder(canvas, 0f, 0f, cell)
         drawFinder(canvas, (grid - 3) * cell, 0f, cell)
         drawFinder(canvas, 0f, (grid - 3) * cell, cell)
@@ -159,6 +170,107 @@ class InvoiceQrPatternView @JvmOverloads constructor(
     }
 }
 
+fun showCreateInvoiceDialog(
+    activity: MainActivity,
+    studentId: String,
+    studentName: String,
+    roomCode: String,
+    defaultPeriod: String = "Tháng 12/2026"
+) {
+    val dialogBinding = DialogCreateInvoiceBinding.inflate(LayoutInflater.from(activity))
+    val roomText = roomCode.ifBlank { "Chưa xếp phòng" }
+
+    dialogBinding.tvInvoiceDialogTitle.text = "Tạo hóa đơn"
+    dialogBinding.tvInvoiceDialogSubtitle.text = "$studentName · Phòng $roomText"
+    dialogBinding.etInvoicePeriod.setText(defaultPeriod)
+    dialogBinding.etInvoiceRoomFee.setText("0")
+    dialogBinding.etInvoiceElectricFee.setText("0")
+    dialogBinding.etInvoiceWaterFee.setText("0")
+    dialogBinding.etInvoiceOtherFee.setText("0")
+
+    fun currentTotal(): Long {
+        val r = dialogBinding.etInvoiceRoomFee.text.toString().trim().toLongOrNull() ?: 0L
+        val e = dialogBinding.etInvoiceElectricFee.text.toString().trim().toLongOrNull() ?: 0L
+        val w = dialogBinding.etInvoiceWaterFee.text.toString().trim().toLongOrNull() ?: 0L
+        val o = dialogBinding.etInvoiceOtherFee.text.toString().trim().toLongOrNull() ?: 0L
+        return r + e + w + o
+    }
+
+    fun updatePreviewTotal() {
+        dialogBinding.tvInvoicePreviewTotal.text = formatInvoiceVnd(currentTotal())
+    }
+
+    val watcher = object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+            updatePreviewTotal()
+        }
+        override fun afterTextChanged(s: Editable?) = Unit
+    }
+
+    dialogBinding.etInvoiceRoomFee.addTextChangedListener(watcher)
+    dialogBinding.etInvoiceElectricFee.addTextChangedListener(watcher)
+    dialogBinding.etInvoiceWaterFee.addTextChangedListener(watcher)
+    dialogBinding.etInvoiceOtherFee.addTextChangedListener(watcher)
+    updatePreviewTotal()
+
+    val dialog = AlertDialog.Builder(activity)
+        .setView(dialogBinding.root)
+        .create()
+    dialog.window?.setBackgroundDrawable(
+        ContextCompat.getDrawable(activity, android.R.color.transparent)
+            ?: ColorDrawable(Color.TRANSPARENT)
+    )
+
+    dialogBinding.btnCancelCreateInvoice.setOnClickListener { dialog.dismiss() }
+
+    dialogBinding.btnConfirmCreateInvoice.setOnClickListener {
+        val period = dialogBinding.etInvoicePeriod.text.toString().trim().ifBlank { defaultPeriod }
+        val roomFee = dialogBinding.etInvoiceRoomFee.text.toString().trim().toLongOrNull() ?: 0L
+        val electricFee = dialogBinding.etInvoiceElectricFee.text.toString().trim().toLongOrNull() ?: 0L
+        val waterFee = dialogBinding.etInvoiceWaterFee.text.toString().trim().toLongOrNull() ?: 0L
+        val otherFee = dialogBinding.etInvoiceOtherFee.text.toString().trim().toLongOrNull() ?: 0L
+
+        val totalFee = roomFee + electricFee + waterFee + otherFee
+        if (totalFee <= 0L) {
+            activity.showToast("Vui lòng nhập số tiền hóa đơn lớn hơn 0")
+            return@setOnClickListener
+        }
+
+        val code = "HD-${System.currentTimeMillis().toString().takeLast(6)}"
+        val docRef = FirebaseFirestore.getInstance()
+            .collection("invoices")
+            .document()
+
+        val invoiceData = mapOf(
+            "id" to docRef.id,
+            "code" to code,
+            "studentId" to studentId,
+            "studentName" to studentName,
+            "roomCode" to roomCode,
+            "period" to period,
+            "roomFee" to roomFee,
+            "electricFee" to electricFee,
+            "waterFee" to waterFee,
+            "otherFee" to otherFee,
+            "paidAmount" to 0L,
+            "status" to "UNPAID",
+            "createdAt" to FieldValue.serverTimestamp()
+        )
+
+        docRef.set(invoiceData)
+            .addOnSuccessListener {
+                activity.showToast("Đã tạo hóa đơn $code cho $studentName")
+                dialog.dismiss()
+            }
+            .addOnFailureListener { e ->
+                activity.showToast("Lỗi tạo hóa đơn: ${e.message}")
+            }
+    }
+
+    dialog.show()
+}
+
 fun bindFinanceScreen(activity: MainActivity) {
     val binding = LayoutFinanceBinding.inflate(
         LayoutInflater.from(activity),
@@ -166,64 +278,89 @@ fun bindFinanceScreen(activity: MainActivity) {
         true
     )
 
-    var invoices = mutableListOf(
-        DormInvoice(
-            id = "1",
-            code = "HD-2026-0845",
-            studentName = "Nguyễn Minh Anh",
-            roomCode = "A-101",
-            period = "Tháng 11/2026",
-            roomFee = 1_200_000L,
-            electricFee = 130_000L,
-            waterFee = 50_000L,
-            paidAmount = 0L,
-            status = FinanceInvoiceStatus.UNPAID
-        ),
-        DormInvoice(
-            id = "2",
-            code = "HD-2026-0842",
-            studentName = "Trần Ngọc Mai",
-            roomCode = "A-101",
-            period = "Tháng 11/2026",
-            roomFee = 1_200_000L,
-            electricFee = 125_000L,
-            waterFee = 50_000L,
-            paidAmount = 1_375_000L,
-            status = FinanceInvoiceStatus.PAID
-        ),
-        DormInvoice(
-            id = "3",
-            code = "HD-2026-0838",
-            studentName = "Lê Thu Hà",
-            roomCode = "A-101",
-            period = "Tháng 11/2026",
-            roomFee = 1_200_000L,
-            electricFee = 70_000L,
-            waterFee = 50_000L,
-            paidAmount = 1_320_000L,
-            status = FinanceInvoiceStatus.PAID
-        ),
-        DormInvoice(
-            id = "4",
-            code = "HD-2026-0825",
-            studentName = "Phạm Minh Tuấn",
-            roomCode = "A-105",
-            period = "Tháng 10/2026",
-            roomFee = 1_200_000L,
-            electricFee = 320_000L,
-            waterFee = 120_000L,
-            paidAmount = 740_000L,
-            status = FinanceInvoiceStatus.OVERDUE
-        )
-    )
-
+    val db = FirebaseFirestore.getInstance()
+    var invoices: List<DormInvoice> = emptyList()
+    var statusFilter: FinanceInvoiceStatus? = null
     var showAll = true
 
     lateinit var adapter: FinanceInvoiceAdapter
 
+    fun parseStatus(raw: String?, paid: Long, total: Long): FinanceInvoiceStatus {
+        val s = raw.orEmpty().trim().uppercase()
+        return when {
+            s == "PAID" || s.contains("ĐÃ THANH TOÁN") || (total > 0L && paid >= total) ->
+                FinanceInvoiceStatus.PAID
+            s == "OVERDUE" || s.contains("QUÁ HẠN") ->
+                FinanceInvoiceStatus.OVERDUE
+            else ->
+                FinanceInvoiceStatus.UNPAID
+        }
+    }
+
+    fun mapDocToInvoice(doc: DocumentSnapshot): DormInvoice {
+        val code = doc.getString("code").orEmpty().ifBlank { doc.id }
+        val studentName = doc.getString("studentName").orEmpty().ifBlank { "Sinh viên" }
+        val roomCode = doc.getString("roomCode").orEmpty().ifBlank { "-" }
+        val period = doc.getString("period").orEmpty().ifBlank { "Kỳ hiện tại" }
+        val roomFee = doc.getLong("roomFee") ?: 0L
+        val electricFee = doc.getLong("electricFee") ?: 0L
+        val waterFee = doc.getLong("waterFee") ?: 0L
+        val otherFee = doc.getLong("otherFee") ?: 0L
+        val paidAmount = doc.getLong("paidAmount") ?: 0L
+        val total = roomFee + electricFee + waterFee + otherFee
+        val status = parseStatus(doc.getString("status"), paidAmount, total)
+
+        return DormInvoice(
+            id = doc.id,
+            code = code,
+            studentName = studentName,
+            roomCode = roomCode,
+            period = period,
+            roomFee = roomFee,
+            electricFee = electricFee,
+            waterFee = waterFee,
+            otherFee = otherFee,
+            paidAmount = if (status == FinanceInvoiceStatus.PAID && paidAmount < total) total else paidAmount,
+            status = status
+        )
+    }
+
+    fun filteredInvoices(): List<DormInvoice> {
+        return when (statusFilter) {
+            null -> invoices
+            FinanceInvoiceStatus.PAID -> invoices.filter { it.status == FinanceInvoiceStatus.PAID }
+            FinanceInvoiceStatus.UNPAID, FinanceInvoiceStatus.OVERDUE ->
+                invoices.filter { it.status != FinanceInvoiceStatus.PAID }
+            else -> invoices
+        }
+    }
+
     fun refreshSummaryAndList() {
-        val listToShow = if (showAll) invoices else invoices.take(2)
-        binding.btnViewAllInvoices.text = "Xem tất cả (${invoices.size})"
+        val collectedSum = invoices.sumOf { inv ->
+            if (inv.status == FinanceInvoiceStatus.PAID) inv.totalFee else inv.paidAmount
+        }
+        val unpaidDebtSum = invoices.filter { it.status != FinanceInvoiceStatus.PAID }
+            .sumOf { it.remainingAmount }
+        val paidCount = invoices.count { it.status == FinanceInvoiceStatus.PAID }
+        val pendingCount = invoices.count { it.status != FinanceInvoiceStatus.PAID }
+
+        binding.tvCollectedThisMonth.text = formatInvoiceVnd(collectedSum)
+        binding.tvUnpaidDebtTotal.text = formatInvoiceVnd(unpaidDebtSum)
+        binding.tvPaidInvoicesCount.text = paidCount.toString()
+        binding.tvPendingInvoicesCount.text = pendingCount.toString()
+
+        val matched = filteredInvoices()
+        val listToShow = if (showAll) matched else matched.take(2)
+        val filterLabel = when (statusFilter) {
+            FinanceInvoiceStatus.PAID -> "Đã thu"
+            FinanceInvoiceStatus.UNPAID, FinanceInvoiceStatus.OVERDUE -> "Chờ thu"
+            else -> "Tất cả"
+        }
+        binding.btnViewAllInvoices.text = if (showAll) {
+            "$filterLabel (${matched.size})"
+        } else {
+            "Xem tất cả (${matched.size})"
+        }
         adapter.submitList(listToShow)
     }
 
@@ -234,6 +371,7 @@ fun bindFinanceScreen(activity: MainActivity) {
             append("Phòng: ${formatInvoiceVnd(invoice.roomFee)}\n")
             append("Điện: ${formatInvoiceVnd(invoice.electricFee)}\n")
             append("Nước: ${formatInvoiceVnd(invoice.waterFee)}\n")
+            append("Chi phí khác: ${formatInvoiceVnd(invoice.otherFee)}\n")
             append("Tổng hóa đơn: ${formatInvoiceVnd(invoice.totalFee)}\n")
             if (invoice.remainingAmount > 0L) {
                 append("Còn lại: ${formatInvoiceVnd(invoice.remainingAmount)}")
@@ -248,19 +386,27 @@ fun bindFinanceScreen(activity: MainActivity) {
             .setNegativeButton("Đóng", null)
 
         if (invoice.status != FinanceInvoiceStatus.PAID) {
+            val methods = arrayOf("Tiền mặt", "Chuyển khoản")
+            var selectedMethodIndex = 0
+            builder.setSingleChoiceItems(methods, 0) { _, which ->
+                selectedMethodIndex = which
+            }
             builder.setPositiveButton("Xác nhận thanh toán") { _, _ ->
-                invoices = invoices.map { item ->
-                    if (item.id == invoice.id) {
-                        item.copy(
-                            paidAmount = item.totalFee,
-                            status = FinanceInvoiceStatus.PAID
-                        )
-                    } else {
-                        item
+                val updates = mapOf(
+                    "paidAmount" to invoice.totalFee,
+                    "status" to "PAID",
+                    "paymentMethod" to methods[selectedMethodIndex],
+                    "paidAt" to FieldValue.serverTimestamp()
+                )
+                db.collection("invoices")
+                    .document(invoice.id)
+                    .set(updates, SetOptions.merge())
+                    .addOnSuccessListener {
+                        activity.showToast("Đã thu ${invoice.code} (${methods[selectedMethodIndex]})")
                     }
-                }.toMutableList()
-                refreshSummaryAndList()
-                activity.showToast("Đã cập nhật thanh toán ${invoice.code}")
+                    .addOnFailureListener { e ->
+                        activity.showToast("Lỗi cập nhật thanh toán: ${e.message}")
+                    }
             }
         }
         builder.show()
@@ -278,12 +424,27 @@ fun bindFinanceScreen(activity: MainActivity) {
         activity.navigateTo(DormitoryScreen.OVERVIEW)
     }
 
+    binding.cardPaidCount.setOnClickListener {
+        statusFilter = if (statusFilter == FinanceInvoiceStatus.PAID) null else FinanceInvoiceStatus.PAID
+        showAll = true
+        refreshSummaryAndList()
+    }
+
+    binding.cardPendingCount.setOnClickListener {
+        statusFilter = if (statusFilter == FinanceInvoiceStatus.UNPAID) null else FinanceInvoiceStatus.UNPAID
+        showAll = true
+        refreshSummaryAndList()
+    }
+
     binding.btnFinanceMore.setOnClickListener {
-        activity.showToast("Đang hiển thị dữ liệu thu chi kỳ hiện tại")
+        statusFilter = null
+        showAll = true
+        refreshSummaryAndList()
+        activity.showToast("Hiển thị toàn bộ hóa đơn")
     }
 
     binding.tvBillingMonth.setOnClickListener {
-        activity.showToast("Kỳ hóa đơn: Tháng 11/2026")
+        activity.showToast("Kỳ hóa đơn: Tháng 12/2026")
     }
 
     binding.btnViewAllInvoices.setOnClickListener {
@@ -292,6 +453,23 @@ fun bindFinanceScreen(activity: MainActivity) {
     }
 
     refreshSummaryAndList()
+
+    val invoiceReg = db.collection("invoices")
+        .addSnapshotListener { snap, error ->
+            if (error != null) {
+                activity.showToast("Lỗi tải hóa đơn: ${error.message}")
+                return@addSnapshotListener
+            }
+            invoices = snap?.documents?.map { mapDocToInvoice(it) }.orEmpty()
+            refreshSummaryAndList()
+        }
+
+    binding.root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) = Unit
+        override fun onViewDetachedFromWindow(v: View) {
+            invoiceReg.remove()
+        }
+    })
 }
 
 private class FinanceInvoiceAdapter(

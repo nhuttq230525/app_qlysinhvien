@@ -507,7 +507,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="Doanh thu hàng tháng"
+                        android:text="Doanh thu tổng"
                         android:textColor="#0F172A"
                         android:textSize="16sp"
                         android:textStyle="bold" />

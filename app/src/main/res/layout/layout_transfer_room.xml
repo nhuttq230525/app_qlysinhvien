@@ -335,6 +335,7 @@
     </androidx.core.widget.NestedScrollView>
 
     <!-- Nút + Tạo yêu cầu cố định phía trên bottom nav -->
+    <!-- Nút + Tạo yêu cầu cố định phía trên bottom nav -->
     <LinearLayout
         android:id="@+id/footerCreateTransfer"
         android:layout_width="0dp"
@@ -343,75 +344,166 @@
         android:paddingHorizontal="16dp"
         android:paddingTop="8dp"
         android:paddingBottom="10dp"
-        app:layout_constraintBottom_toTopOf="@id/bottomNavTransfer"
+        app:layout_constraintBottom_toTopOf="@id/dividerBottomTransfer"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent">
 
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btnCreateTransferRequest"
             android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:backgroundTint="#1D64EC"
+            android:layout_height="50dp"
             android:text="+  Tạo yêu cầu"
             android:textAllCaps="false"
             android:textColor="#FFFFFF"
             android:textSize="15sp"
-            android:textStyle="bold" />
+            android:textStyle="bold"
+            app:backgroundTint="#1D64EC"
+            app:cornerRadius="25dp" />
     </LinearLayout>
 
-    <!-- Bottom Navigation -->
+    <View
+        android:id="@+id/dividerBottomTransfer"
+        android:layout_width="0dp"
+        android:layout_height="1dp"
+        android:background="#E5E7EB"
+        app:layout_constraintBottom_toTopOf="@id/bottomNavTransfer"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent" />
+
+    <!-- Bottom Navigation (giữ đúng ID cũ, thêm nhãn chữ rõ ràng) -->
     <LinearLayout
         android:id="@+id/bottomNavTransfer"
         android:layout_width="0dp"
-        android:layout_height="56dp"
+        android:layout_height="64dp"
         android:background="#FFFFFF"
-        android:elevation="6dp"
-        android:gravity="center"
+        android:elevation="8dp"
+        android:gravity="center_vertical"
         android:orientation="horizontal"
+        android:paddingHorizontal="8dp"
         android:weightSum="4"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent">
 
-        <ImageButton
+        <!-- Tổng quan -->
+        <LinearLayout
             android:id="@+id/navTransferOverview"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
-            android:background="?attr/selectableItemBackground"
-            android:contentDescription="Tổng quan"
-            android:src="@android:drawable/ic_dialog_dialer"
-            app:tint="#9CA3AF" />
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical">
 
-        <ImageButton
+            <ImageView
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:contentDescription="Tổng quan"
+                android:src="@android:drawable/ic_dialog_dialer"
+                app:tint="#64748B" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:text="Tổng quan"
+                android:textColor="#64748B"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <!-- Sinh viên -->
+        <LinearLayout
             android:id="@+id/navTransferStudents"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
-            android:background="?attr/selectableItemBackground"
-            android:contentDescription="Sinh viên"
-            android:src="@android:drawable/ic_menu_myplaces"
-            app:tint="#9CA3AF" />
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical">
 
-        <ImageButton
+            <ImageView
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:contentDescription="Sinh viên"
+                android:src="@android:drawable/ic_menu_myplaces"
+                app:tint="#64748B" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:text="Sinh viên"
+                android:textColor="#64748B"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <!-- Phòng ở (Tab đang chọn) -->
+        <LinearLayout
             android:id="@+id/navTransferRooms"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
-            android:background="?attr/selectableItemBackground"
-            android:contentDescription="Phòng ở"
-            android:src="@android:drawable/ic_menu_compass"
-            app:tint="#1D64EC" />
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical">
 
-        <ImageButton
+            <LinearLayout
+                android:layout_width="52dp"
+                android:layout_height="28dp"
+                android:background="#E8F0FE"
+                android:gravity="center">
+
+                <ImageView
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:contentDescription="Phòng ở"
+                    android:src="@android:drawable/ic_menu_compass"
+                    app:tint="#1D64EC" />
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="Phòng ở"
+                android:textColor="#1D64EC"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- Tài khoản -->
+        <LinearLayout
             android:id="@+id/navTransferAccount"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
-            android:background="?attr/selectableItemBackground"
-            android:contentDescription="Tài khoản"
-            android:src="@android:drawable/ic_menu_manage"
-            app:tint="#9CA3AF" />
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <ImageView
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:contentDescription="Tài khoản"
+                android:src="@android:drawable/ic_menu_manage"
+                app:tint="#64748B" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:text="Tài khoản"
+                android:textColor="#64748B"
+                android:textSize="11sp" />
+        </LinearLayout>
     </LinearLayout>
 
 </androidx.constraintlayout.widget.ConstraintLayout>

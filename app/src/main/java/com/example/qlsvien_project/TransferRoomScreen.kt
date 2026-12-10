@@ -2,13 +2,12 @@ package com.example.qlsvien_project
 
 import android.app.AlertDialog
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.widget.ArrayAdapter
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.Spinner
-import android.widget.TextView
+import com.example.qlsvien_project.databinding.DialogCreateTransferRequestBinding
 import com.example.qlsvien_project.databinding.ItemTransferRequestBinding
 import com.example.qlsvien_project.databinding.LayoutTransferRoomBinding
 import com.google.firebase.firestore.FirebaseFirestore
@@ -279,115 +278,94 @@ fun bindTransferRoomScreen(activity: MainActivity) {
         }
         val availableRooms = cachedRooms.filter { it.safeOccupied() < it.capacity }
 
-        val container = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            val pad = (16 * resources.displayMetrics.density).toInt()
-            setPadding(pad, pad / 2, pad, 0)
-        }
+        val dialogBinding = DialogCreateTransferRequestBinding.inflate(LayoutInflater.from(activity))
 
-        val lblStudent = TextView(activity).apply {
-            text = "Chọn sinh viên cần chuyển phòng"
-            textSize = 12f
-            setTextColor(Color.parseColor("#4B5563"))
-        }
-        val spStudent = Spinner(activity)
         val studentLabels = if (activeStudents.isNotEmpty()) {
             activeStudents.map { "${it.fullName} (${it.studentCode}) - ${it.roomCode}" }
         } else {
             listOf("Chưa có sinh viên trên Firebase")
         }
-        spStudent.adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, studentLabels)
+        dialogBinding.spnTransferStudent.adapter =
+            ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, studentLabels)
 
-        val lblRoom = TextView(activity).apply {
-            text = "Phòng mới (còn trống)"
-            textSize = 12f
-            setTextColor(Color.parseColor("#4B5563"))
-            setPadding(0, 16, 0, 0)
-        }
-        val spRoom = Spinner(activity)
         val roomLabels = if (availableRooms.isNotEmpty()) {
             availableRooms.map {
                 val emptySlots = (it.capacity - it.safeOccupied()).coerceAtLeast(0)
                 "${it.safeRoomCode()} (Tòa ${it.building} · còn $emptySlots chỗ)"
             }
         } else {
-            listOf("Nhập mã phòng mới bên dưới")
+            listOf("Chưa có phòng trống trên Firebase")
         }
-        spRoom.adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, roomLabels)
+        dialogBinding.spnTransferTargetRoom.adapter =
+            ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, roomLabels)
 
-        val etManualRoom = EditText(activity).apply {
-            hint = "Hoặc nhập mã phòng mới (VD: A-104)"
-            visibility = if (availableRooms.isEmpty()) View.VISIBLE else View.GONE
-        }
+        val dialog = AlertDialog.Builder(activity)
+            .setView(dialogBinding.root)
+            .create()
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
 
-        val etNewBed = EditText(activity).apply {
-            hint = "Giường mới (VD: Giường 03)"
-            setText("Giường 01")
-        }
-
-        val etReason = EditText(activity).apply {
-            hint = "Lý do chuyển phòng (VD: Gần bạn học)"
+        dialogBinding.btnCancelTransferDialog.setOnClickListener {
+            dialog.dismiss()
         }
 
-        container.addView(lblStudent)
-        container.addView(spStudent)
-        container.addView(lblRoom)
-        container.addView(spRoom)
-        container.addView(etManualRoom)
-        container.addView(etNewBed)
-        container.addView(etReason)
-
-        AlertDialog.Builder(activity)
-            .setTitle("Tạo yêu cầu chuyển phòng")
-            .setView(container)
-            .setPositiveButton("Gửi yêu cầu") { _, _ ->
-                if (activeStudents.isEmpty()) {
-                    activity.showToast("Vui lòng thêm sinh viên trước khi tạo yêu cầu")
-                    return@setPositiveButton
-                }
-                val selectedStudent = activeStudents[spStudent.selectedItemPosition]
-                val targetRoomCode = if (availableRooms.isNotEmpty()) {
-                    availableRooms[spRoom.selectedItemPosition].safeRoomCode()
-                } else {
-                    etManualRoom.text.toString().trim()
-                }
-                val targetBedCode = etNewBed.text.toString().trim().ifBlank { "Giường 01" }
-                val reasonText = etReason.text.toString().trim().ifBlank { "Thay đổi nhu cầu lưu trú" }
-
-                if (targetRoomCode.isBlank()) {
-                    activity.showToast("Vui lòng chọn hoặc nhập phòng mới")
-                    return@setPositiveButton
-                }
-                if (targetRoomCode.equals(selectedStudent.roomCode, ignoreCase = true)) {
-                    activity.showToast("Phòng mới phải khác phòng hiện tại (${selectedStudent.roomCode})")
-                    return@setPositiveButton
-                }
-
-                val payload = hashMapOf(
-                    "studentId" to selectedStudent.id,
-                    "studentName" to selectedStudent.fullName,
-                    "studentCode" to selectedStudent.studentCode,
-                    "oldRoomCode" to selectedStudent.roomCode.ifBlank { "A-101" },
-                    "oldBedCode" to selectedStudent.bedCode.ifBlank { "Giường 01" },
-                    "newRoomCode" to targetRoomCode,
-                    "newBedCode" to targetBedCode,
-                    "reason" to reasonText,
-                    "createdDate" to dateFormat.format(Date()),
-                    "status" to "Chờ duyệt",
-                    "timestamp" to System.currentTimeMillis()
-                )
-
-                db.collection("transfer_requests")
-                    .add(payload)
-                    .addOnSuccessListener {
-                        activity.showToast("Đã tạo yêu cầu chuyển phòng lên Firebase")
-                    }
-                    .addOnFailureListener { e ->
-                        activity.showToast(e.message ?: "Không thể tạo yêu cầu")
-                    }
+        dialogBinding.btnSubmitTransferDialog.setOnClickListener {
+            if (activeStudents.isEmpty()) {
+                activity.showToast("Vui lòng thêm sinh viên trước khi tạo yêu cầu")
+                return@setOnClickListener
             }
-            .setNegativeButton("Hủy", null)
-            .show()
+            if (availableRooms.isEmpty()) {
+                activity.showToast("Hiện chưa có phòng còn trống để chuyển")
+                return@setOnClickListener
+            }
+
+            val selectedStudent = activeStudents[dialogBinding.spnTransferStudent.selectedItemPosition]
+            val targetRoomCode = availableRooms[dialogBinding.spnTransferTargetRoom.selectedItemPosition].safeRoomCode()
+            val targetBedCode = dialogBinding.etTransferBed.text?.toString()?.trim()
+                .orEmpty()
+                .ifBlank { "Giường 01" }
+            val reasonText = dialogBinding.etTransferReason.text?.toString()?.trim()
+                .orEmpty()
+                .ifBlank { "Thay đổi nhu cầu lưu trú" }
+
+            if (targetRoomCode.isBlank()) {
+                activity.showToast("Vui lòng chọn phòng mới")
+                return@setOnClickListener
+            }
+            if (targetRoomCode.equals(selectedStudent.roomCode, ignoreCase = true)) {
+                activity.showToast("Phòng mới phải khác phòng hiện tại (${selectedStudent.roomCode})")
+                return@setOnClickListener
+            }
+
+            val payload = hashMapOf(
+                "studentId" to selectedStudent.id,
+                "studentName" to selectedStudent.fullName,
+                "studentCode" to selectedStudent.studentCode,
+                "oldRoomCode" to selectedStudent.roomCode.ifBlank { "A-101" },
+                "oldBedCode" to selectedStudent.bedCode.ifBlank { "Giường 01" },
+                "newRoomCode" to targetRoomCode,
+                "newBedCode" to targetBedCode,
+                "reason" to reasonText,
+                "createdDate" to dateFormat.format(Date()),
+                "status" to "Chờ duyệt",
+                "timestamp" to System.currentTimeMillis()
+            )
+
+            db.collection("transfer_requests")
+                .add(payload)
+                .addOnSuccessListener {
+                    dialog.dismiss()
+                    activity.showToast("Đã tạo yêu cầu chuyển phòng lên Firebase")
+                }
+                .addOnFailureListener { e ->
+                    activity.showToast(e.message ?: "Không thể tạo yêu cầu")
+                }
+        }
+
+        dialog.show()
+        dialog.window?.setLayout(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
     }
 
     // Listeners Firebase Realtime

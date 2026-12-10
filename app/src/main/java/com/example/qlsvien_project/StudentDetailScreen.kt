@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.view.LayoutInflater
+import android.view.View
 import android.widget.ArrayAdapter
 import androidx.core.content.ContextCompat
 import com.example.qlsvien_project.databinding.DialogAdminEditStudentBinding
@@ -17,6 +18,8 @@ private var pendingEmergencyContact: String = ""
 fun setSelectedStudentForDetail(student: Student?) {
     pendingDetailStudent = student
 }
+
+fun getSelectedStudentForDetail(): Student? = pendingDetailStudent
 
 private fun detailInitials(fullName: String): String {
     val parts = fullName.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
@@ -354,13 +357,23 @@ fun bindStudentDetailScreen(activity: MainActivity) {
         onError = {}
     )
 
-    binding.root.addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
-        override fun onViewAttachedToWindow(v: android.view.View) = Unit
-        override fun onViewDetachedFromWindow(v: android.view.View) {
+    binding.root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) = Unit
+        override fun onViewDetachedFromWindow(v: View) {
             studentListener.remove()
             roomListener.remove()
         }
     })
+
+    val openStayHistoryScreen: () -> Unit = {
+        setSelectedStudentForDetail(activeStudent())
+        activity.navigateTo(DormitoryScreen.STAY_TIMELINE)
+    }
+
+    binding.tvTimelineTitle1.setOnClickListener { openStayHistoryScreen() }
+    binding.tvTimelineSub1.setOnClickListener { openStayHistoryScreen() }
+    (binding.tvTimelineTitle1.parent as? View)?.setOnClickListener { openStayHistoryScreen() }
+    (binding.tvTimelineTitle1.parent?.parent as? View)?.setOnClickListener { openStayHistoryScreen() }
 
     binding.btnBackStudentDetail.setOnClickListener {
         activity.navigateTo(DormitoryScreen.STUDENTS)
@@ -368,16 +381,25 @@ fun bindStudentDetailScreen(activity: MainActivity) {
 
     binding.btnStudentDetailMore.setOnClickListener {
         val current = activeStudent() ?: return@setOnClickListener
-        val actions = arrayOf("Chuyển phòng", "Kết thúc lưu trú", "Lịch sử lưu trú")
+        val actions = arrayOf("Tạo hóa đơn", "Chuyển phòng", "Kết thúc lưu trú", "Lịch sử lưu trú")
         AlertDialog.Builder(activity)
             .setTitle("Thao tác hồ sơ sinh viên")
             .setItems(actions) { _, which ->
                 when (which) {
                     0 -> {
+                        val studentId = current.id.ifBlank { current.studentCode.ifBlank { current.fullName } }
+                        showCreateInvoiceDialog(
+                            activity = activity,
+                            studentId = studentId,
+                            studentName = current.fullName,
+                            roomCode = current.roomCode
+                        )
+                    }
+                    1 -> {
                         setSelectedStudentForDetail(current)
                         activity.navigateTo(DormitoryScreen.TRANSFER_ROOM)
                     }
-                    1 -> {
+                    2 -> {
                         showEndStayDialog(activity, current) { reason ->
                             val targetId = current.id.ifBlank { current.studentCode }
                             activity.repository.endStudentStay(
@@ -393,10 +415,7 @@ fun bindStudentDetailScreen(activity: MainActivity) {
                             )
                         }
                     }
-                    2 -> {
-                        setSelectedStudentForDetail(current)
-                        activity.navigateTo(DormitoryScreen.STAY_TIMELINE)
-                    }
+                    3 -> openStayHistoryScreen()
                 }
             }
             .show()

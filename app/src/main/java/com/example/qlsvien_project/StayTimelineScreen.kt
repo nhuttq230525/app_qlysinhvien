@@ -1,372 +1,660 @@
 package com.example.qlsvien_project
 
-import android.app.AlertDialog
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.text.Editable
 import android.text.TextWatcher
-import android.view.LayoutInflater
+import android.view.Gravity
 import android.view.View
-import android.widget.ArrayAdapter
+import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
-import android.widget.Spinner
+import android.widget.ScrollView
 import android.widget.TextView
-import com.example.qlsvien_project.databinding.ItemStayTimelineEventBinding
-import com.example.qlsvien_project.databinding.LayoutStayTimelineBinding
-import com.google.firebase.firestore.FirebaseFirestore
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
-private data class StayTimelineEntry(
-    val id: String = "",
-    val studentCode: String = "",
-    val studentName: String = "",
-    val building: String = "A",
-    val roomCode: String = "",
-    val contractCode: String = "",
-    val eventType: String = "Nhận phòng",
-    val title: String = "",
-    val subtitle: String = "",
-    val dateStr: String = "",
-    val timestamp: Long = 0L
+private enum class StayFilterType(val label: String) {
+    ALL("Tất cả"),
+    CHECK_IN("Nhận phòng"),
+    TRANSFER("Đổi phòng"),
+    EXTEND("Gia hạn"),
+    CHECK_OUT("Trả phòng")
+}
+
+private data class StayTimelineEvent(
+    val type: StayFilterType,
+    val title: String,
+    val dateLabel: String,
+    val roomInfo: String,
+    val detailNote: String,
+    val building: String,
+    val timestamp: Long
 )
 
+private fun isApprovalCompletedStatus(status: String): Boolean {
+    val s = status.trim().lowercase()
+    return s.contains("đồng ý") ||
+            s.contains("chấp nhận") ||
+            s.contains("đã duyệt") ||
+            s.contains("duyệt") ||
+            s.contains("từ chối") ||
+            s.contains("hủy")
+}
+
+private fun parseDateMillis(raw: String): Long? {
+    val clean = raw.trim()
+    if (clean.isEmpty()) return null
+    val patterns = listOf("dd/MM/yyyy", "yyyy-MM-dd", "dd-MM-yyyy")
+    for (p in patterns) {
+        runCatching {
+            val sdf = SimpleDateFormat(p, Locale.getDefault()).apply { isLenient = false }
+            return sdf.parse(clean)?.time
+        }
+    }
+    return null
+}
+
+private fun formatDurationSummary(startMillis: Long?, endMillis: Long?): String {
+    if (startMillis == null) return "Đang cập nhật"
+    val effectiveEnd = endMillis ?: System.currentTimeMillis()
+    val diffDays = TimeUnit.MILLISECONDS.toDays((effectiveEnd - startMillis).coerceAtLeast(0L))
+    val months = (diffDays / 30L).toInt()
+    return when {
+        months >= 1 -> "$months tháng"
+        diffDays >= 1 -> "$diffDays ngày"
+        else -> "Dưới 1 ngày"
+    }
+}
+
+private fun makeCardBackground(
+    fillColor: Int = Color.WHITE,
+    strokeColor: Int = Color.parseColor("#E2E8F0"),
+    radiusDp: Float = 14f,
+    strokeWidthPx: Int = 2
+): GradientDrawable {
+    return GradientDrawable().apply {
+        setColor(fillColor)
+        cornerRadius = radiusDp
+        setStroke(strokeWidthPx, strokeColor)
+    }
+}
+
 fun bindStayTimelineScreen(activity: MainActivity) {
-    val binding = LayoutStayTimelineBinding.inflate(
-        LayoutInflater.from(activity),
-        activity.binding.fragmentContainer,
-        true
-    )
+    val student = getSelectedStudentForDetail()
+    val context = activity
+    val d = context.resources.displayMetrics.density
+    val dp = { value: Int -> (value * d).toInt() }
+    val dateFmt = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
 
-    val db = FirebaseFirestore.getInstance()
-    val dateFormat = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
-
-    var selectedStudent: Student? = null
-    var allEvents: List<StayTimelineEntry> = emptyList()
-    var activeTypeFilter: String = "Tất cả"
-    var activeBuildingFilter: String = "Tất cả"
-    var searchQuery: String = ""
-    var hasSeededDefault = false
-
-    fun normalizeEventType(rawType: String, rawTitle: String): String {
-        val src = "$rawType $rawTitle".lowercase()
-        return when {
-            src.contains("chuyển") || src.contains("đổi phòng") || src.contains("transfer") -> "Đổi phòng"
-            src.contains("gia hạn") || src.contains("extend") -> "Gia hạn"
-            src.contains("trả phòng") || src.contains("kết thúc") || src.contains("checkout") -> "Trả phòng"
-            else -> "Nhận phòng"
-        }
-    }
-
-    fun renderStudentSummary(student: Student?) {
-        val name = student?.fullName?.ifBlank { "Đặng Ngọc Hân" } ?: "Đặng Ngọc Hân"
-        val code = student?.studentCode?.ifBlank { "21110783" } ?: "21110783"
-        val building = student?.building?.ifBlank { "A" } ?: "A"
-        val checkIn = student?.checkInDate?.ifBlank { "01/09/2025" } ?: "01/09/2025"
-        val isEnded = student?.status?.contains("kết thúc", ignoreCase = true) == true
-
-        binding.tvTimelineStudentName.text = name
-        binding.tvTimelineStudentMeta.text = "MSSV $code · Tòa $building"
-        binding.badgeTimelineStatus.text = if (isEnded) "Đã trả phòng" else "Hoàn tất"
-        binding.tvTimelineCheckIn.text = checkIn
-        binding.tvTimelineCheckOut.text = if (isEnded) dateFormat.format(Date()) else "31/01/2026"
-        binding.tvTimelineDuration.text = "5 tháng"
-        binding.tvTimelineDateRange.text = "$checkIn – 31/01/2026"
-    }
-
-    fun updateFilterChips() {
-        val chips = listOf(
-            binding.chipFilterAll to "Tất cả",
-            binding.chipFilterCheckIn to "Nhận phòng",
-            binding.chipFilterTransfer to "Đổi phòng",
-            binding.chipFilterExtend to "Gia hạn",
-            binding.chipFilterCheckOut to "Trả phòng"
+    val scrollView = ScrollView(context).apply {
+        setBackgroundColor(Color.parseColor("#F8FAFC"))
+        layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
         )
-        chips.forEach { (tv, label) ->
-            val selected = activeTypeFilter == label
-            tv.setBackgroundColor(Color.parseColor(if (selected) "#1D64EC" else "#FFFFFF"))
-            tv.setTextColor(Color.parseColor(if (selected) "#FFFFFF" else "#374151"))
-        }
-        binding.tvTimelineBuildingFilter.text = if (activeBuildingFilter == "Tất cả") {
-            "Tất cả tòa ▾"
-        } else {
-            "Tòa $activeBuildingFilter ▾"
+    }
+
+    val rootLayout = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(16), dp(14), dp(16), dp(28))
+        layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+    }
+
+    // Header: TỔNG QUAN / QUÁ TRÌNH LƯU TRÚ + Nút quay lại + Tiêu đề
+    val tvBreadcrumb = TextView(context).apply {
+        text = "TỔNG QUAN / QUÁ TRÌNH LƯU TRÚ"
+        textSize = 11f
+        setTextColor(Color.parseColor("#64748B"))
+        paint.isFakeBoldText = true
+    }
+
+    val headerRow = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(0, dp(8), 0, dp(14))
+    }
+
+    val btnBack = TextView(context).apply {
+        text = "‹"
+        textSize = 24f
+        gravity = Gravity.CENTER
+        setTextColor(Color.parseColor("#0F172A"))
+        setPadding(dp(8), 0, dp(12), 0)
+        setOnClickListener {
+            if (student != null) {
+                setSelectedStudentForDetail(student)
+                activity.navigateTo(DormitoryScreen.STUDENT_DETAIL)
+            } else {
+                activity.navigateTo(DormitoryScreen.STUDENTS)
+            }
         }
     }
 
-    fun renderTimeline() {
-        updateFilterChips()
+    val tvScreenTitle = TextView(context).apply {
+        text = "Quá trình lưu trú"
+        textSize = 20f
+        setTextColor(Color.parseColor("#0F172A"))
+        paint.isFakeBoldText = true
+    }
 
-        val q = searchQuery.trim().lowercase()
-        val filtered = allEvents.filter { item ->
-            val typeOk = activeTypeFilter == "Tất cả" ||
-                    normalizeEventType(item.eventType, item.title) == activeTypeFilter
-            val buildingOk = activeBuildingFilter == "Tất cả" ||
-                    item.building.equals(activeBuildingFilter, ignoreCase = true)
-            val searchOk = q.isEmpty() ||
-                    item.studentName.lowercase().contains(q) ||
-                    item.studentCode.lowercase().contains(q) ||
-                    item.building.lowercase().contains(q) ||
-                    item.roomCode.lowercase().contains(q) ||
-                    item.contractCode.lowercase().contains(q) ||
-                    item.title.lowercase().contains(q) ||
-                    item.subtitle.lowercase().contains(q)
-            typeOk && buildingOk && searchOk
+    headerRow.addView(btnBack)
+    headerRow.addView(tvScreenTitle)
+
+    rootLayout.addView(tvBreadcrumb)
+    rootLayout.addView(headerRow)
+
+    // Thẻ tổng quan sinh viên & thời gian lưu trú
+    val summaryCard = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        background = makeCardBackground(radiusDp = 16f * d)
+        setPadding(dp(16), dp(14), dp(16), dp(14))
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply {
+            bottomMargin = dp(12)
+        }
+    }
+
+    val nameRow = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
+
+    val tvStudentName = TextView(context).apply {
+        text = student?.fullName?.ifBlank { "Sinh viên" } ?: "Chưa chọn sinh viên"
+        textSize = 16f
+        setTextColor(Color.parseColor("#0F172A"))
+        paint.isFakeBoldText = true
+        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+    }
+
+    val stayStatusRaw = student?.status?.trim().orEmpty()
+    val isCompletedStay = stayStatusRaw.lowercase().contains("kết thúc") ||
+            stayStatusRaw.lowercase().contains("trả phòng") ||
+            stayStatusRaw.lowercase().contains("hoàn tất") ||
+            student?.endStayDate != null
+
+    val tvStatusBadge = TextView(context).apply {
+        text = if (student == null) {
+            "—"
+        } else if (isCompletedStay) {
+            "Hoàn tất"
+        } else {
+            stayStatusRaw.ifBlank { "Đang lưu trú" }
+        }
+        textSize = 11f
+        paint.isFakeBoldText = true
+        setPadding(dp(10), dp(4), dp(10), dp(4))
+        if (isCompletedStay) {
+            setTextColor(Color.parseColor("#15803D"))
+            background = makeCardBackground(
+                fillColor = Color.parseColor("#DCFCE7"),
+                strokeColor = Color.parseColor("#BBF7D0"),
+                radiusDp = 12f * d,
+                strokeWidthPx = 1
+            )
+        } else {
+            setTextColor(Color.parseColor("#1D63ED"))
+            background = makeCardBackground(
+                fillColor = Color.parseColor("#EFF6FF"),
+                strokeColor = Color.parseColor("#BFDBFE"),
+                radiusDp = 12f * d,
+                strokeWidthPx = 1
+            )
+        }
+    }
+
+    nameRow.addView(tvStudentName)
+    nameRow.addView(tvStatusBadge)
+
+    val tvStudentMeta = TextView(context).apply {
+        val codePart = student?.studentCode?.takeIf { it.isNotBlank() }?.let { "MSSV $it" }
+        val buildingPart = student?.building?.takeIf { it.isNotBlank() }?.let { "Tòa $it" }
+        text = listOfNotNull(codePart, buildingPart).joinToString(" · ").ifBlank { "—" }
+        textSize = 12f
+        setTextColor(Color.parseColor("#64748B"))
+        setPadding(0, dp(4), 0, dp(12))
+    }
+
+    val checkInMillis = parseDateMillis(student?.checkInDate.orEmpty())
+        ?: student?.createdAt?.takeIf { it > 0L }
+    val checkOutMillis = student?.endStayDate
+
+    val metricsRow = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+    }
+
+    fun buildMetricBox(label: String, value: String): LinearLayout {
+        return LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeCardBackground(
+                fillColor = Color.parseColor("#F8FAFC"),
+                strokeColor = Color.parseColor("#E2E8F0"),
+                radiusDp = 10f * d,
+                strokeWidthPx = 1
+            )
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(6)
+            }
+            val tvLbl = TextView(context).apply {
+                text = label
+                textSize = 11f
+                setTextColor(Color.parseColor("#64748B"))
+            }
+            val tvVal = TextView(context).apply {
+                text = value
+                textSize = 13f
+                setTextColor(Color.parseColor("#0F172A"))
+                paint.isFakeBoldText = true
+                setPadding(0, dp(2), 0, 0)
+            }
+            addView(tvLbl)
+            addView(tvVal)
+        }
+    }
+
+    val boxCheckIn = buildMetricBox(
+        "Nhận phòng",
+        student?.checkInDate?.takeIf { it.isNotBlank() }
+            ?: checkInMillis?.let { dateFmt.format(Date(it)) }
+            ?: "—"
+    )
+    val boxCheckOut = buildMetricBox(
+        "Trả phòng",
+        checkOutMillis?.let { dateFmt.format(Date(it)) } ?: "Chưa trả"
+    )
+    val boxDuration = buildMetricBox(
+        "Thời gian lưu trú",
+        formatDurationSummary(checkInMillis, checkOutMillis)
+    ).apply {
+        (layoutParams as LinearLayout.LayoutParams).marginEnd = 0
+    }
+
+    metricsRow.addView(boxCheckIn)
+    metricsRow.addView(boxCheckOut)
+    metricsRow.addView(boxDuration)
+
+    val tvEventSummary = TextView(context).apply {
+        text = "Đang tải dòng thời gian lưu trú..."
+        textSize = 11f
+        setTextColor(Color.parseColor("#64748B"))
+        setPadding(0, dp(10), 0, 0)
+    }
+
+    summaryCard.addView(nameRow)
+    summaryCard.addView(tvStudentMeta)
+    summaryCard.addView(metricsRow)
+    summaryCard.addView(tvEventSummary)
+    rootLayout.addView(summaryCard)
+
+    // Ô tìm kiếm mốc lưu trú / phòng / tòa
+    val etSearch = EditText(context).apply {
+        hint = "Tìm phòng, tòa hoặc nội dung sự kiện..."
+        textSize = 13f
+        setTextColor(Color.parseColor("#0F172A"))
+        setHintTextColor(Color.parseColor("#94A3B8"))
+        background = makeCardBackground(
+            fillColor = Color.WHITE,
+            strokeColor = Color.parseColor("#E2E8F0"),
+            radiusDp = 12f * d,
+            strokeWidthPx = 1
+        )
+        setPadding(dp(14), dp(10), dp(14), dp(10))
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply {
+            bottomMargin = dp(10)
+        }
+    }
+    rootLayout.addView(etSearch)
+
+    // Hàng chip lọc loại sự kiện
+    var selectedFilter = StayFilterType.ALL
+    var searchQuery = ""
+
+    val chipScroll = HorizontalScrollView(context).apply {
+        isHorizontalScrollBarEnabled = false
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply {
+            bottomMargin = dp(14)
+        }
+    }
+    val chipRow = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+    }
+    chipScroll.addView(chipRow)
+    rootLayout.addView(chipScroll)
+
+    // Tiêu đề "Dòng thời gian lưu trú" + số lượng sự kiện
+    val timelineHeaderRow = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(0, dp(2), 0, dp(10))
+    }
+
+    val tvTimelineHeading = TextView(context).apply {
+        text = "Dòng thời gian lưu trú"
+        textSize = 15f
+        setTextColor(Color.parseColor("#0F172A"))
+        paint.isFakeBoldText = true
+        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+    }
+
+    val tvTimelineCount = TextView(context).apply {
+        text = "0 sự kiện"
+        textSize = 12f
+        setTextColor(Color.parseColor("#1D63ED"))
+        paint.isFakeBoldText = true
+    }
+
+    timelineHeaderRow.addView(tvTimelineHeading)
+    timelineHeaderRow.addView(tvTimelineCount)
+    rootLayout.addView(timelineHeaderRow)
+
+    val timelineContainer = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+    }
+    rootLayout.addView(timelineContainer)
+    scrollView.addView(rootLayout)
+
+    var allEvents: List<StayTimelineEvent> = emptyList()
+
+    fun renderTimelineList() {
+        val filtered = allEvents.filter { ev ->
+            val matchType = selectedFilter == StayFilterType.ALL || ev.type == selectedFilter
+            val matchQuery = searchQuery.isBlank() ||
+                    ev.title.contains(searchQuery, ignoreCase = true) ||
+                    ev.roomInfo.contains(searchQuery, ignoreCase = true) ||
+                    ev.detailNote.contains(searchQuery, ignoreCase = true) ||
+                    ev.building.contains(searchQuery, ignoreCase = true)
+            matchType && matchQuery
         }
 
-        binding.tvTimelineEventCount.text = "${filtered.size} sự kiện"
-        binding.tvTimelineSummaryNote.text =
-            "${allEvents.size} sự kiện lưu trú: nhận phòng, đổi phòng, gia hạn và trả phòng."
-        binding.tvTimelineFooterNote.text =
-            "${filtered.size} sự kiện hiển thị · Dữ liệu trực tiếp từ Firebase"
+        tvEventSummary.text = "${allEvents.size} sự kiện lưu trú được ghi nhận trên hệ thống."
+        tvTimelineCount.text = "${filtered.size} sự kiện"
+        timelineContainer.removeAllViews()
 
-        binding.containerStayTimelineItems.removeAllViews()
         if (filtered.isEmpty()) {
-            binding.tvTimelineEmptyState.visibility = View.VISIBLE
+            val tvEmpty = TextView(context).apply {
+                text = "Không có sự kiện lưu trú nào khớp với bộ lọc hiện tại."
+                textSize = 13f
+                setTextColor(Color.parseColor("#64748B"))
+                background = makeCardBackground(radiusDp = 14f * d)
+                setPadding(dp(16), dp(16), dp(16), dp(16))
+            }
+            timelineContainer.addView(tvEmpty)
             return
         }
-        binding.tvTimelineEmptyState.visibility = View.GONE
 
-        val inflater = LayoutInflater.from(activity)
-        filtered.forEachIndexed { index, entry ->
-            val itemBinding = ItemStayTimelineEventBinding.inflate(
-                inflater,
-                binding.containerStayTimelineItems,
-                false
-            )
-            val normalizedType = normalizeEventType(entry.eventType, entry.title)
-            itemBinding.tvEventTitle.text = entry.title.ifBlank { normalizedType }
-            itemBinding.tvEventDate.text = entry.dateStr.ifBlank { dateFormat.format(Date()) }
-
-            val roomPart = if (entry.roomCode.isNotBlank()) "Phòng ${entry.roomCode}" else "Phòng A-101"
-            val bldPart = "Tòa ${entry.building.ifBlank { "A" }}"
-            val contractPart = if (entry.contractCode.isNotBlank()) " · Hợp đồng ${entry.contractCode}" else ""
-            itemBinding.tvEventRoomMeta.text = "$roomPart · $bldPart$contractPart"
-
-            itemBinding.tvEventDescription.text = entry.subtitle.ifBlank {
-                "Cập nhật quá trình lưu trú của ${entry.studentName.ifBlank { "sinh viên" }}."
+        filtered.forEachIndexed { idx, ev ->
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
             }
 
-            itemBinding.lineTimelineConnector.visibility =
-                if (index == filtered.lastIndex) View.INVISIBLE else View.VISIBLE
+            // Cột chấm tròn + đường nối timeline bên trái
+            val railColumn = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(dp(24), ViewGroup.LayoutParams.MATCH_PARENT)
+            }
 
-            binding.containerStayTimelineItems.addView(itemBinding.root)
-        }
-    }
-
-    fun seedDefaultTimelineIfEmpty() {
-        if (hasSeededDefault) return
-        hasSeededDefault = true
-
-        val targetName = selectedStudent?.fullName?.ifBlank { "Đặng Ngọc Hân" } ?: "Đặng Ngọc Hân"
-        val targetCode = selectedStudent?.studentCode?.ifBlank { "21110783" } ?: "21110783"
-        val targetRoom = selectedStudent?.roomCode?.ifBlank { "A-101" } ?: "A-101"
-        val targetBuilding = selectedStudent?.building?.ifBlank { "A" } ?: "A"
-
-        val defaults = listOf(
-            mapOf(
-                "studentCode" to targetCode,
-                "studentName" to targetName,
-                "building" to targetBuilding,
-                "roomCode" to targetRoom,
-                "contractCode" to "HD-2509-0783",
-                "eventType" to "Nhận phòng",
-                "title" to "Nhận phòng",
-                "subtitle" to "Thời hạn ban đầu: 01/09/2025 – 30/11/2025",
-                "dateStr" to "01/09/2025",
-                "timestamp" to 1756684800000L
-            ),
-            mapOf(
-                "studentCode" to targetCode,
-                "studentName" to targetName,
-                "building" to targetBuilding,
-                "roomCode" to "A-204",
-                "contractCode" to "HD-2509-0783",
-                "eventType" to "Đổi phòng",
-                "title" to "Đổi phòng",
-                "subtitle" to "Chuyển từ $targetRoom sang A-204 · Lý do: yêu cầu đổi phòng trong tòa và được duyệt.",
-                "dateStr" to "15/10/2025",
-                "timestamp" to 1760486400000L
-            ),
-            mapOf(
-                "studentCode" to targetCode,
-                "studentName" to targetName,
-                "building" to targetBuilding,
-                "roomCode" to "A-204",
-                "contractCode" to "HD-2509-0783",
-                "eventType" to "Gia hạn",
-                "title" to "Gia hạn hợp đồng",
-                "subtitle" to "Gia hạn từ 01/12/2025 đến 31/01/2026 · Phí gia hạn đã được xác nhận.",
-                "dateStr" to "20/11/2025",
-                "timestamp" to 1763596800000L
-            ),
-            mapOf(
-                "studentCode" to targetCode,
-                "studentName" to targetName,
-                "building" to targetBuilding,
-                "roomCode" to "A-204",
-                "contractCode" to "HD-2509-0783",
-                "eventType" to "Trả phòng",
-                "title" to "Trả phòng",
-                "subtitle" to "Kết thúc hợp đồng lưu trú · Bàn giao phòng hoàn tất, không phát sinh thêm phí.",
-                "dateStr" to "31/01/2026",
-                "timestamp" to 1769817600000L
-            )
-        )
-        defaults.forEach { db.collection("stay_timelines").add(it) }
-    }
-
-    fun showAddEventDialog() {
-        val types = listOf("Nhận phòng", "Đổi phòng", "Gia hạn", "Trả phòng")
-        val container = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            val pad = (16 * resources.displayMetrics.density).toInt()
-            setPadding(pad, pad / 2, pad, 0)
-        }
-
-        val spType = Spinner(activity).apply {
-            adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, types)
-        }
-        val etRoom = EditText(activity).apply {
-            hint = "Mã phòng (VD: A-204)"
-            setText(selectedStudent?.roomCode?.ifBlank { "A-204" } ?: "A-204")
-        }
-        val etBuilding = EditText(activity).apply {
-            hint = "Tòa (VD: A)"
-            setText(selectedStudent?.building?.ifBlank { "A" } ?: "A")
-        }
-        val etNote = EditText(activity).apply {
-            hint = "Nội dung chi tiết / lý do"
-        }
-
-        container.addView(TextView(activity).apply { text = "Loại sự kiện lưu trú" })
-        container.addView(spType)
-        container.addView(etRoom)
-        container.addView(etBuilding)
-        container.addView(etNote)
-
-        AlertDialog.Builder(activity)
-            .setTitle("Thêm mốc quá trình lưu trú")
-            .setView(container)
-            .setPositiveButton("Lưu") { _, _ ->
-                val chosenType = types[spType.selectedItemPosition]
-                val roomVal = etRoom.text.toString().trim().ifBlank { "A-204" }
-                val bldVal = etBuilding.text.toString().trim().ifBlank { "A" }
-                val noteVal = etNote.text.toString().trim().ifBlank {
-                    "Cập nhật sự kiện $chosenType tại phòng $roomVal · Tòa $bldVal"
+            val dot = View(context).apply {
+                val dotSize = dp(10)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor("#1D63ED"))
                 }
-                val today = dateFormat.format(Date())
-
-                val payload = hashMapOf(
-                    "studentCode" to (selectedStudent?.studentCode ?: "21110783"),
-                    "studentName" to (selectedStudent?.fullName ?: "Đặng Ngọc Hân"),
-                    "building" to bldVal,
-                    "roomCode" to roomVal,
-                    "contractCode" to "HD-2509-0783",
-                    "eventType" to chosenType,
-                    "title" to chosenType,
-                    "subtitle" to noteVal,
-                    "dateStr" to today,
-                    "timestamp" to System.currentTimeMillis()
-                )
-
-                db.collection("stay_timelines")
-                    .add(payload)
-                    .addOnSuccessListener {
-                        activity.showToast("Đã lưu mốc lưu trú lên Firebase")
-                    }
-                    .addOnFailureListener { e ->
-                        activity.showToast(e.message ?: "Không thể lưu mốc lưu trú")
-                    }
+                layoutParams = LinearLayout.LayoutParams(dotSize, dotSize).apply {
+                    topMargin = dp(16)
+                }
             }
-            .setNegativeButton("Hủy", null)
-            .show()
+
+            val connector = View(context).apply {
+                setBackgroundColor(Color.parseColor("#CBD5E1"))
+                val lp = LinearLayout.LayoutParams(dp(2), 0)
+                lp.weight = 1f
+                lp.topMargin = dp(4)
+                layoutParams = lp
+                visibility = if (idx < filtered.lastIndex) View.VISIBLE else View.INVISIBLE
+            }
+
+            railColumn.addView(dot)
+            railColumn.addView(connector)
+
+            // Card sự kiện bên phải
+            val card = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                background = makeCardBackground(radiusDp = 14f * d)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = dp(6)
+                    bottomMargin = dp(10)
+                }
+            }
+
+            val topLine = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+
+            val tvEvTitle = TextView(context).apply {
+                text = ev.title
+                textSize = 14f
+                setTextColor(Color.parseColor("#0F172A"))
+                paint.isFakeBoldText = true
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+
+            val tvEvDate = TextView(context).apply {
+                text = ev.dateLabel
+                textSize = 12f
+                setTextColor(Color.parseColor("#64748B"))
+            }
+
+            topLine.addView(tvEvTitle)
+            topLine.addView(tvEvDate)
+
+            val tvEvRoom = TextView(context).apply {
+                text = ev.roomInfo
+                textSize = 12f
+                setTextColor(Color.parseColor("#475569"))
+                setPadding(0, dp(4), 0, 0)
+                visibility = if (ev.roomInfo.isNotBlank()) View.VISIBLE else View.GONE
+            }
+
+            val tvEvNote = TextView(context).apply {
+                text = ev.detailNote
+                textSize = 12f
+                setTextColor(Color.parseColor("#64748B"))
+                setPadding(0, dp(4), 0, 0)
+                visibility = if (ev.detailNote.isNotBlank()) View.VISIBLE else View.GONE
+            }
+
+            card.addView(topLine)
+            card.addView(tvEvRoom)
+            card.addView(tvEvNote)
+
+            row.addView(railColumn)
+            row.addView(card)
+            timelineContainer.addView(row)
+        }
     }
 
-    renderStudentSummary(null)
-
-    val studentListener = activity.repository.listenStudents(
-        onResult = { list ->
-            val current = selectedStudent ?: list.firstOrNull()
-            if (current != null) {
-                selectedStudent = current
-                renderStudentSummary(current)
-            }
-        },
-        onError = {}
-    )
-
-    val timelineListener = db.collection("stay_timelines")
-        .addSnapshotListener { snapshot, error ->
-            if (error != null || snapshot == null) return@addSnapshotListener
-            if (snapshot.isEmpty) {
-                seedDefaultTimelineIfEmpty()
-                return@addSnapshotListener
-            }
-            allEvents = snapshot.documents.map { doc ->
-                StayTimelineEntry(
-                    id = doc.id,
-                    studentCode = doc.getString("studentCode") ?: "",
-                    studentName = doc.getString("studentName") ?: "",
-                    building = doc.getString("building") ?: "A",
-                    roomCode = doc.getString("roomCode") ?: "",
-                    contractCode = doc.getString("contractCode") ?: "",
-                    eventType = doc.getString("eventType") ?: "",
-                    title = doc.getString("title") ?: "",
-                    subtitle = doc.getString("subtitle") ?: "",
-                    dateStr = doc.getString("dateStr") ?: "",
-                    timestamp = doc.getLong("timestamp") ?: 0L
+    fun rebuildFilterChips() {
+        chipRow.removeAllViews()
+        StayFilterType.entries.forEachIndexed { index, filter ->
+            val active = selectedFilter == filter
+            val chip = TextView(context).apply {
+                text = filter.label
+                textSize = 12f
+                paint.isFakeBoldText = active
+                setTextColor(
+                    if (active) Color.parseColor("#1D63ED") else Color.parseColor("#475569")
                 )
-            }.sortedBy { it.timestamp }
-            renderTimeline()
+                background = makeCardBackground(
+                    fillColor = if (active) Color.parseColor("#EFF6FF") else Color.WHITE,
+                    strokeColor = if (active) Color.parseColor("#93C5FD") else Color.parseColor("#E2E8F0"),
+                    radiusDp = 16f * d,
+                    strokeWidthPx = 1
+                )
+                setPadding(dp(12), dp(7), dp(12), dp(7))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    if (index > 0) marginStart = dp(8)
+                }
+                setOnClickListener {
+                    selectedFilter = filter
+                    rebuildFilterChips()
+                    renderTimelineList()
+                }
+            }
+            chipRow.addView(chip)
         }
+    }
 
-    binding.root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-        override fun onViewAttachedToWindow(v: View) = Unit
-        override fun onViewDetachedFromWindow(v: View) {
-            studentListener.remove()
-            timelineListener.remove()
-        }
-    })
-
-    binding.etSearchStayTimeline.addTextChangedListener(object : TextWatcher {
+    etSearch.addTextChangedListener(object : TextWatcher {
         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
         override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-            searchQuery = s?.toString().orEmpty()
-            renderTimeline()
+            searchQuery = s?.toString()?.trim().orEmpty()
+            renderTimelineList()
         }
         override fun afterTextChanged(s: Editable?) = Unit
     })
 
-    binding.chipFilterAll.setOnClickListener { activeTypeFilter = "Tất cả"; renderTimeline() }
-    binding.chipFilterCheckIn.setOnClickListener { activeTypeFilter = "Nhận phòng"; renderTimeline() }
-    binding.chipFilterTransfer.setOnClickListener { activeTypeFilter = "Đổi phòng"; renderTimeline() }
-    binding.chipFilterExtend.setOnClickListener { activeTypeFilter = "Gia hạn"; renderTimeline() }
-    binding.chipFilterCheckOut.setOnClickListener { activeTypeFilter = "Trả phòng"; renderTimeline() }
+    rebuildFilterChips()
 
-    binding.tvTimelineBuildingFilter.setOnClickListener {
-        val buildings = arrayOf("Tất cả tòa", "Tòa A", "Tòa B", "Tòa C")
-        AlertDialog.Builder(activity)
-            .setTitle("Chọn tòa")
-            .setItems(buildings) { _, which ->
-                activeBuildingFilter = when (which) {
-                    1 -> "A"
-                    2 -> "B"
-                    3 -> "C"
-                    else -> "Tất cả"
-                }
-                renderTimeline()
+    val baseEvents = mutableListOf<StayTimelineEvent>()
+    if (student != null) {
+        if (student.roomCode.isNotBlank()) {
+            val buildingLabel = student.building.takeIf { it.isNotBlank() }?.let { "Tòa $it" }
+            val bedLabel = student.bedCode.takeIf { it.isNotBlank() }
+            val dateStr = student.checkInDate.ifBlank {
+                if (student.createdAt > 0L) dateFmt.format(Date(student.createdAt)) else "—"
             }
-            .show()
+            baseEvents.add(
+                StayTimelineEvent(
+                    type = StayFilterType.CHECK_IN,
+                    title = "Nhận phòng",
+                    dateLabel = dateStr,
+                    roomInfo = listOfNotNull(
+                        "Phòng ${student.roomCode}",
+                        buildingLabel,
+                        bedLabel
+                    ).joinToString(" · "),
+                    detailNote = "Trạng thái: ${student.status.ifBlank { "Đang lưu trú" }}",
+                    building = student.building,
+                    timestamp = parseDateMillis(student.checkInDate) ?: student.createdAt
+                )
+            )
+        }
+
+        if (student.endStayDate != null) {
+            val buildingLabel = student.building.takeIf { it.isNotBlank() }?.let { "Tòa $it" }
+            val reasonPart = student.endStayReason.takeIf { it.isNotBlank() }?.let { "Lý do: $it" }
+                ?: "Đã hoàn tất thủ tục trả phòng"
+            baseEvents.add(
+                StayTimelineEvent(
+                    type = StayFilterType.CHECK_OUT,
+                    title = "Trả phòng",
+                    dateLabel = dateFmt.format(Date(student.endStayDate)),
+                    roomInfo = listOfNotNull(
+                        student.roomCode.takeIf { it.isNotBlank() }?.let { "Phòng $it" },
+                        buildingLabel
+                    ).joinToString(" · "),
+                    detailNote = reasonPart,
+                    building = student.building,
+                    timestamp = student.endStayDate
+                )
+            )
+        }
     }
 
-    binding.btnAddStayTimelineEvent.setOnClickListener { showAddEventDialog() }
-    binding.btnBackStayTimeline.setOnClickListener { activity.navigateTo(DormitoryScreen.OVERVIEW) }
+    allEvents = baseEvents.sortedByDescending { it.timestamp }
+    renderTimelineList()
 
-    // Bottom Navigation
-    binding.navTimelineOverview.setOnClickListener { activity.navigateTo(DormitoryScreen.OVERVIEW) }
-    binding.navTimelineStudents.setOnClickListener { activity.navigateTo(DormitoryScreen.STUDENTS) }
-    binding.navTimelineRooms.setOnClickListener { activity.navigateTo(DormitoryScreen.ROOMS) }
-    binding.navTimelineAccount.setOnClickListener { activity.navigateTo(DormitoryScreen.ACCOUNT) }
+    if (student != null) {
+        val listener = activity.repository.listenTransferRequests(
+            onResult = { requests ->
+                val transferEvents = requests.filter { req ->
+                    (student.id.isNotBlank() && req.studentId == student.id) ||
+                            (student.studentCode.isNotBlank() &&
+                                    req.studentCode.equals(student.studentCode, ignoreCase = true)) ||
+                            (student.fullName.isNotBlank() &&
+                                    req.fullName.equals(student.fullName, ignoreCase = true))
+                }.map { req ->
+                    val statusText = req.status.ifBlank { "Chờ duyệt" }
+                    val reasonText = req.reason.takeIf { it.isNotBlank() }?.let { "Lý do: $it · " }.orEmpty()
+                    StayTimelineEvent(
+                        type = StayFilterType.TRANSFER,
+                        title = "Đổi phòng",
+                        dateLabel = dateFmt.format(Date(req.createdAt)),
+                        roomInfo = "Chuyển từ ${req.fromRoom} sang ${req.toRoom}",
+                        detailNote = "${reasonText}Trạng thái: $statusText",
+                        building = student.building,
+                        timestamp = req.createdAt
+                    )
+                }
+
+                allEvents = (baseEvents + transferEvents).sortedByDescending { it.timestamp }
+                renderTimelineList()
+            },
+            onError = {
+                allEvents = baseEvents.sortedByDescending { it.timestamp }
+                renderTimelineList()
+            }
+        )
+
+        scrollView.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) {
+                listener.remove()
+            }
+        })
+    }
+
+    activity.binding.fragmentContainer.addView(scrollView)
+}
+
+fun showApprovalResultNotice(
+    activity: MainActivity,
+    newStatus: String,
+    studentName: String = "",
+    toRoom: String = ""
+) {
+    val normalized = newStatus.trim().lowercase()
+    val isApproved = normalized.contains("đồng ý") ||
+            normalized.contains("chấp nhận") ||
+            normalized.contains("đã duyệt") ||
+            normalized.contains("duyệt")
+    val isRejected = normalized.contains("từ chối") || normalized.contains("hủy")
+
+    if (!isApproved && !isRejected) return
+
+    val actionLabel = if (isApproved) "Đã đồng ý xét duyệt" else "Đã từ chối xét duyệt"
+    val whoPart = studentName.takeIf { it.isNotBlank() }?.let { " cho $it" }.orEmpty()
+    val roomPart = toRoom.takeIf { it.isNotBlank() }?.let { " → $it" }.orEmpty()
+
+    activity.showToast("Thành công: $actionLabel$whoPart$roomPart")
 }
