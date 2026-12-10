@@ -55,6 +55,47 @@ private fun DormRoom.safeOccupied(): Int {
     return 0
 }
 
+private fun parseBedNumber(rawBed: String): Int? {
+    return Regex("""\d+""").find(rawBed)?.value?.toIntOrNull()
+}
+
+private fun formatStandardBedCode(rawBed: String): String {
+    val num = parseBedNumber(rawBed)
+    return if (num != null) {
+        "Giường ${num.toString().padStart(2, '0')}"
+    } else {
+        rawBed.trim()
+    }
+}
+
+private fun validateTargetBedForRoom(
+    targetRoom: DormRoom,
+    rawBedCode: String,
+    students: List<Student>,
+    movingStudentId: String
+): String? {
+    val capacity = if (targetRoom.capacity > 0) targetRoom.capacity else 4
+    val bedNumber = parseBedNumber(rawBedCode)
+        ?: return "Vui lòng nhập số giường hợp lệ (từ 1 đến $capacity)"
+
+    if (bedNumber !in 1..capacity) {
+        return "Phòng ${targetRoom.safeRoomCode()} chỉ có $capacity giường (chọn từ Giường 01 đến Giường ${capacity.toString().padStart(2, '0')})"
+    }
+
+    val roomCode = targetRoom.safeRoomCode()
+    val isBedTaken = students.any { st ->
+        st.id != movingStudentId &&
+                !st.status.contains("kết thúc", ignoreCase = true) &&
+                st.roomCode.equals(roomCode, ignoreCase = true) &&
+                parseBedNumber(st.bedCode) == bedNumber
+    }
+    if (isBedTaken) {
+        return "Giường ${bedNumber.toString().padStart(2, '0')} tại phòng $roomCode đã có sinh viên ở"
+    }
+
+    return null
+}
+
 fun bindTransferRoomScreen(activity: MainActivity) {
     val binding = LayoutTransferRoomBinding.inflate(
         LayoutInflater.from(activity),
@@ -94,6 +135,20 @@ fun bindTransferRoomScreen(activity: MainActivity) {
         val oldRoom = cachedRooms.firstOrNull { it.safeRoomCode().equals(req.oldRoomCode, ignoreCase = true) }
         val newRoom = cachedRooms.firstOrNull { it.safeRoomCode().equals(req.newRoomCode, ignoreCase = true) }
 
+        if (newRoom != null) {
+            val bedError = validateTargetBedForRoom(
+                targetRoom = newRoom,
+                rawBedCode = req.newBedCode,
+                students = cachedStudents,
+                movingStudentId = matchedStudent?.id.orEmpty()
+            )
+            if (bedError != null) {
+                activity.showToast(bedError)
+                return
+            }
+        }
+
+        val normalizedNewBed = formatStandardBedCode(req.newBedCode).ifBlank { "Giường 01" }
         val targetBuilding = newRoom?.building?.ifBlank { req.newRoomCode.substringBefore("-", "A") }
             ?: req.newRoomCode.substringBefore("-", "A")
         val targetFloor = newRoom?.floor ?: (req.newRoomCode.substringAfter("-", "101").take(1).toIntOrNull() ?: 1)
@@ -107,7 +162,7 @@ fun bindTransferRoomScreen(activity: MainActivity) {
                     studentRef,
                     mapOf(
                         "roomCode" to req.newRoomCode,
-                        "bedCode" to req.newBedCode,
+                        "bedCode" to normalizedNewBed,
                         "building" to targetBuilding,
                         "floor" to targetFloor
                     )
@@ -147,7 +202,7 @@ fun bindTransferRoomScreen(activity: MainActivity) {
                     "studentId" to (matchedStudent?.id ?: req.studentId),
                     "studentCode" to req.studentCode,
                     "studentName" to req.studentName,
-                    "title" to "Chuyển từ ${req.oldRoomCode} sang ${req.newRoomCode}, ${req.newBedCode.lowercase()}",
+                    "title" to "Chuyển từ ${req.oldRoomCode} sang ${req.newRoomCode}, ${normalizedNewBed.lowercase()}",
                     "subtitle" to "$todayStr · Lý do: ${req.reason}",
                     "type" to "transfer",
                     "timestamp" to System.currentTimeMillis()
@@ -158,7 +213,7 @@ fun bindTransferRoomScreen(activity: MainActivity) {
                 setSelectedStudentForDetail(
                     matchedStudent.copy(
                         roomCode = req.newRoomCode,
-                        bedCode = req.newBedCode,
+                        bedCode = normalizedNewBed,
                         building = targetBuilding,
                         floor = targetFloor
                     )
@@ -291,7 +346,7 @@ fun bindTransferRoomScreen(activity: MainActivity) {
         val roomLabels = if (availableRooms.isNotEmpty()) {
             availableRooms.map {
                 val emptySlots = (it.capacity - it.safeOccupied()).coerceAtLeast(0)
-                "${it.safeRoomCode()} (Tòa ${it.building} · còn $emptySlots chỗ)"
+                "${it.safeRoomCode()} (Tòa ${it.building} · ${it.capacity} giường · còn $emptySlots chỗ)"
             }
         } else {
             listOf("Chưa có phòng trống trên Firebase")
@@ -319,8 +374,9 @@ fun bindTransferRoomScreen(activity: MainActivity) {
             }
 
             val selectedStudent = activeStudents[dialogBinding.spnTransferStudent.selectedItemPosition]
-            val targetRoomCode = availableRooms[dialogBinding.spnTransferTargetRoom.selectedItemPosition].safeRoomCode()
-            val targetBedCode = dialogBinding.etTransferBed.text?.toString()?.trim()
+            val targetRoom = availableRooms[dialogBinding.spnTransferTargetRoom.selectedItemPosition]
+            val targetRoomCode = targetRoom.safeRoomCode()
+            val rawBedInput = dialogBinding.etTransferBed.text?.toString()?.trim()
                 .orEmpty()
                 .ifBlank { "Giường 01" }
             val reasonText = dialogBinding.etTransferReason.text?.toString()?.trim()
@@ -335,6 +391,20 @@ fun bindTransferRoomScreen(activity: MainActivity) {
                 activity.showToast("Phòng mới phải khác phòng hiện tại (${selectedStudent.roomCode})")
                 return@setOnClickListener
             }
+
+            val bedValidationError = validateTargetBedForRoom(
+                targetRoom = targetRoom,
+                rawBedCode = rawBedInput,
+                students = cachedStudents,
+                movingStudentId = selectedStudent.id
+            )
+            if (bedValidationError != null) {
+                dialogBinding.etTransferBed.error = bedValidationError
+                activity.showToast(bedValidationError)
+                return@setOnClickListener
+            }
+            dialogBinding.etTransferBed.error = null
+            val targetBedCode = formatStandardBedCode(rawBedInput)
 
             val payload = hashMapOf(
                 "studentId" to selectedStudent.id,

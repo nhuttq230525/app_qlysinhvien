@@ -5,15 +5,30 @@ import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.widget.ArrayAdapter
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.core.content.ContextCompat
 import com.example.qlsvien_project.databinding.DialogAdminEditStudentBinding
 import com.example.qlsvien_project.databinding.LayoutStudentDetailBinding
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private var pendingDetailStudent: Student? = null
 private var pendingEmergencyContact: String = ""
+
+private data class DetailHistoryEntry(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val timestamp: Long
+)
 
 fun setSelectedStudentForDetail(student: Student?) {
     pendingDetailStudent = student
@@ -85,6 +100,50 @@ private fun checkRoomAvailabilityError(
         return "Phòng ${room.extractCode()} đã đầy (${occupied}/${room.capacity}), vui lòng chọn phòng khác"
     }
     return null
+}
+
+private fun parseDetailDateMillis(raw: String): Long? {
+    val clean = raw.trim()
+    if (clean.isEmpty()) return null
+    for (pattern in listOf("dd/MM/yyyy", "yyyy-MM-dd", "dd-MM-yyyy")) {
+        runCatching {
+            val sdf = SimpleDateFormat(pattern, Locale.getDefault()).apply { isLenient = false }
+            return sdf.parse(clean)?.time
+        }
+    }
+    return null
+}
+
+private fun extractDetailDocTimestamp(doc: DocumentSnapshot): Long {
+    for (field in listOf("timestamp", "createdAt", "updatedAt")) {
+        val raw = doc.get(field) ?: continue
+        when (raw) {
+            is Number -> {
+                val v = raw.toLong()
+                if (v > 0L) return v
+            }
+            is Timestamp -> return raw.toDate().time
+            is Date -> return raw.time
+            is String -> {
+                raw.toLongOrNull()?.let { if (it > 0L) return it }
+                parseDetailDateMillis(raw)?.let { return it }
+            }
+        }
+    }
+    return parseDetailDateMillis(doc.getString("createdDate").orEmpty()) ?: 0L
+}
+
+private fun isDocForDetailStudent(doc: DocumentSnapshot, student: Student): Boolean {
+    val docStudentId = doc.getString("studentId").orEmpty().trim()
+    val docStudentCode = doc.getString("studentCode").orEmpty().trim()
+    val docName = (doc.getString("studentName") ?: doc.getString("fullName").orEmpty()).trim()
+
+    val matchId = student.id.isNotBlank() && docStudentId.equals(student.id, ignoreCase = true)
+    val matchCode = student.studentCode.isNotBlank() &&
+            docStudentCode.equals(student.studentCode, ignoreCase = true)
+    val matchName = student.fullName.isNotBlank() &&
+            docName.equals(student.fullName, ignoreCase = true)
+    return matchId || matchCode || matchName
 }
 
 private fun openAdminEditStudentDialog(
@@ -261,10 +320,90 @@ fun bindStudentDetailScreen(activity: MainActivity) {
         true
     )
 
+    val db = FirebaseFirestore.getInstance()
+    val dateFmt = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
     var currentStudent: Student? = pendingDetailStudent
     var cachedRooms: List<DormRoom> = emptyList()
+    var transferHistoryEntries: List<DetailHistoryEntry> = emptyList()
+    var timelineHistoryEntries: List<DetailHistoryEntry> = emptyList()
 
     fun activeStudent(): Student? = pendingDetailStudent ?: currentStudent
+
+    val openStayHistoryScreen: () -> Unit = {
+        setSelectedStudentForDetail(activeStudent())
+        activity.navigateTo(DormitoryScreen.STAY_TIMELINE)
+    }
+
+    fun renderTransferHistory(student: Student?) {
+        val merged = (timelineHistoryEntries + transferHistoryEntries)
+            .distinctBy { "${it.title.lowercase()}|${it.subtitle.lowercase()}|${it.timestamp}" }
+            .sortedByDescending { it.timestamp }
+
+        val dynamicContainer = listOf(
+            "containerTransferHistory",
+            "containerStayHistory",
+            "layoutTransferHistory",
+            "layoutStayHistory"
+        ).firstNotNullOfOrNull { propName ->
+            runCatching {
+                val field = binding::class.java.getDeclaredField(propName)
+                field.isAccessible = true
+                field.get(binding) as? ViewGroup
+            }.getOrNull()
+        }
+
+        if (dynamicContainer != null) {
+            dynamicContainer.removeAllViews()
+            val d = activity.resources.displayMetrics.density
+            if (merged.isEmpty()) {
+                val tvEmpty = TextView(activity).apply {
+                    text = "Chưa có lịch sử chuyển phòng trên Firebase"
+                    textSize = 12f
+                    setTextColor(Color.parseColor("#64748B"))
+                    setPadding(0, (4 * d).toInt(), 0, (4 * d).toInt())
+                }
+                dynamicContainer.addView(tvEmpty)
+            } else {
+                merged.forEach { entry ->
+                    val row = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(0, (6 * d).toInt(), 0, (6 * d).toInt())
+                        setOnClickListener { openStayHistoryScreen() }
+                    }
+                    val tvTitle = TextView(activity).apply {
+                        text = entry.title
+                        textSize = 13f
+                        setTextColor(Color.parseColor("#0F172A"))
+                        paint.isFakeBoldText = true
+                    }
+                    val tvSub = TextView(activity).apply {
+                        text = entry.subtitle
+                        textSize = 12f
+                        setTextColor(Color.parseColor("#64748B"))
+                    }
+                    row.addView(tvTitle)
+                    row.addView(tvSub)
+                    dynamicContainer.addView(row)
+                }
+            }
+        }
+
+        val roomText = student?.roomCode.orEmpty()
+        val bedText = student?.bedCode.orEmpty()
+        val checkInText = student?.checkInDate.orEmpty()
+        val latestTransfer = merged.firstOrNull()
+
+        if (latestTransfer != null) {
+            binding.tvTimelineTitle1.text = latestTransfer.title
+            binding.tvTimelineSub1.text = latestTransfer.subtitle
+        } else {
+            binding.tvTimelineTitle1.text = listOfNotNull(
+                roomText.takeIf { it.isNotBlank() }?.let { "Nhận phòng $it" },
+                bedText.takeIf { it.isNotBlank() }?.lowercase()
+            ).joinToString(", ").ifBlank { "Chưa có mốc nhận phòng" }
+            binding.tvTimelineSub1.text = checkInText.ifBlank { "—" }
+        }
+    }
 
     fun renderStudent(student: Student?) {
         currentStudent = student
@@ -324,11 +463,7 @@ fun bindStudentDetailScreen(activity: MainActivity) {
 
         binding.tvStayCheckIn.text = checkInText.ifBlank { "—" }
 
-        binding.tvTimelineTitle1.text = listOfNotNull(
-            roomText.takeIf { it.isNotBlank() }?.let { "Nhận phòng $it" },
-            bedText.takeIf { it.isNotBlank() }?.lowercase()
-        ).joinToString(", ").ifBlank { "Chưa có mốc nhận phòng" }
-        binding.tvTimelineSub1.text = checkInText.ifBlank { "—" }
+        renderTransferHistory(student)
     }
 
     renderStudent(currentStudent)
@@ -357,18 +492,69 @@ fun bindStudentDetailScreen(activity: MainActivity) {
         onError = {}
     )
 
+    val transferReqListener = db.collection("transfer_requests")
+        .addSnapshotListener { snapshot, error ->
+            if (error != null || snapshot == null) return@addSnapshotListener
+            val st = activeStudent() ?: return@addSnapshotListener
+            transferHistoryEntries = snapshot.documents
+                .filter { isDocForDetailStudent(it, st) }
+                .map { doc ->
+                    val oldRoom = doc.getString("oldRoomCode") ?: doc.getString("fromRoom").orEmpty()
+                    val newRoom = doc.getString("newRoomCode") ?: doc.getString("toRoom").orEmpty()
+                    val newBed = doc.getString("newBedCode").orEmpty()
+                    val status = doc.getString("status").orEmpty().ifBlank { "Chờ duyệt" }
+                    val ts = extractDetailDocTimestamp(doc)
+                    val dateStr = doc.getString("createdDate").orEmpty().ifBlank {
+                        if (ts > 0L) dateFmt.format(Date(ts)) else ""
+                    }
+                    val roomRoute = listOfNotNull(
+                        oldRoom.takeIf { it.isNotBlank() },
+                        newRoom.takeIf { it.isNotBlank() }?.let {
+                            if (newBed.isNotBlank()) "$it · $newBed" else it
+                        }
+                    ).joinToString(" → ")
+
+                    DetailHistoryEntry(
+                        id = doc.id,
+                        title = "Chuyển phòng ($status)",
+                        subtitle = listOfNotNull(
+                            dateStr.takeIf { it.isNotBlank() }?.let { "Gửi $it" },
+                            roomRoute.takeIf { it.isNotBlank() }
+                        ).joinToString(" · "),
+                        timestamp = ts
+                    )
+                }
+            renderTransferHistory(st)
+        }
+
+    val stayTimelineListener = db.collection("stay_timelines")
+        .addSnapshotListener { snapshot, error ->
+            if (error != null || snapshot == null) return@addSnapshotListener
+            val st = activeStudent() ?: return@addSnapshotListener
+            timelineHistoryEntries = snapshot.documents
+                .filter { isDocForDetailStudent(it, st) }
+                .map { doc ->
+                    val ts = extractDetailDocTimestamp(doc)
+                    val dateStr = if (ts > 0L) dateFmt.format(Date(ts)) else ""
+                    DetailHistoryEntry(
+                        id = doc.id,
+                        title = doc.getString("title").orEmpty().ifBlank { "Cập nhật lưu trú" },
+                        subtitle = doc.getString("subtitle").orEmpty().ifBlank { dateStr },
+                        timestamp = ts
+                    )
+                }
+            renderTransferHistory(st)
+        }
+
     binding.root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(v: View) = Unit
         override fun onViewDetachedFromWindow(v: View) {
             studentListener.remove()
             roomListener.remove()
+            transferReqListener.remove()
+            stayTimelineListener.remove()
         }
     })
-
-    val openStayHistoryScreen: () -> Unit = {
-        setSelectedStudentForDetail(activeStudent())
-        activity.navigateTo(DormitoryScreen.STAY_TIMELINE)
-    }
 
     binding.tvTimelineTitle1.setOnClickListener { openStayHistoryScreen() }
     binding.tvTimelineSub1.setOnClickListener { openStayHistoryScreen() }

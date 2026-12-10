@@ -12,6 +12,9 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FirebaseFirestore
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -26,6 +29,7 @@ private enum class StayFilterType(val label: String) {
 }
 
 private data class StayTimelineEvent(
+    val id: String = "",
     val type: StayFilterType,
     val title: String,
     val dateLabel: String,
@@ -34,16 +38,6 @@ private data class StayTimelineEvent(
     val building: String,
     val timestamp: Long
 )
-
-private fun isApprovalCompletedStatus(status: String): Boolean {
-    val s = status.trim().lowercase()
-    return s.contains("đồng ý") ||
-            s.contains("chấp nhận") ||
-            s.contains("đã duyệt") ||
-            s.contains("duyệt") ||
-            s.contains("từ chối") ||
-            s.contains("hủy")
-}
 
 private fun parseDateMillis(raw: String): Long? {
     val clean = raw.trim()
@@ -56,6 +50,26 @@ private fun parseDateMillis(raw: String): Long? {
         }
     }
     return null
+}
+
+private fun extractEventTimestamp(doc: DocumentSnapshot): Long {
+    for (field in listOf("timestamp", "createdAt", "updatedAt")) {
+        val raw = doc.get(field) ?: continue
+        when (raw) {
+            is Number -> {
+                val v = raw.toLong()
+                if (v > 0L) return v
+            }
+            is Timestamp -> return raw.toDate().time
+            is Date -> return raw.time
+            is String -> {
+                raw.toLongOrNull()?.let { if (it > 0L) return it }
+                parseDateMillis(raw)?.let { return it }
+            }
+        }
+    }
+    val dateStr = doc.getString("createdDate").orEmpty()
+    return parseDateMillis(dateStr) ?: 0L
 }
 
 private fun formatDurationSummary(startMillis: Long?, endMillis: Long?): String {
@@ -83,12 +97,24 @@ private fun makeCardBackground(
     }
 }
 
+private fun isStudentMatch(doc: DocumentSnapshot, student: Student): Boolean {
+    val docStudentId = doc.getString("studentId").orEmpty().trim()
+    val docStudentCode = doc.getString("studentCode").orEmpty().trim()
+    val docName = (doc.getString("studentName") ?: doc.getString("fullName").orEmpty()).trim()
+
+    val matchId = student.id.isNotBlank() && docStudentId.equals(student.id, ignoreCase = true)
+    val matchCode = student.studentCode.isNotBlank() && docStudentCode.equals(student.studentCode, ignoreCase = true)
+    val matchName = student.fullName.isNotBlank() && docName.equals(student.fullName, ignoreCase = true)
+    return matchId || matchCode || matchName
+}
+
 fun bindStayTimelineScreen(activity: MainActivity) {
     val student = getSelectedStudentForDetail()
     val context = activity
     val d = context.resources.displayMetrics.density
     val dp = { value: Int -> (value * d).toInt() }
     val dateFmt = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
+    val db = FirebaseFirestore.getInstance()
 
     val scrollView = ScrollView(context).apply {
         setBackgroundColor(Color.parseColor("#F8FAFC"))
@@ -107,7 +133,6 @@ fun bindStayTimelineScreen(activity: MainActivity) {
         )
     }
 
-    // Header: TỔNG QUAN / QUÁ TRÌNH LƯU TRÚ + Nút quay lại + Tiêu đề
     val tvBreadcrumb = TextView(context).apply {
         text = "TỔNG QUAN / QUÁ TRÌNH LƯU TRÚ"
         textSize = 11f
@@ -150,7 +175,6 @@ fun bindStayTimelineScreen(activity: MainActivity) {
     rootLayout.addView(tvBreadcrumb)
     rootLayout.addView(headerRow)
 
-    // Thẻ tổng quan sinh viên & thời gian lưu trú
     val summaryCard = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         background = makeCardBackground(radiusDp = 16f * d)
@@ -300,7 +324,6 @@ fun bindStayTimelineScreen(activity: MainActivity) {
     summaryCard.addView(tvEventSummary)
     rootLayout.addView(summaryCard)
 
-    // Ô tìm kiếm mốc lưu trú / phòng / tòa
     val etSearch = EditText(context).apply {
         hint = "Tìm phòng, tòa hoặc nội dung sự kiện..."
         textSize = 13f
@@ -322,7 +345,6 @@ fun bindStayTimelineScreen(activity: MainActivity) {
     }
     rootLayout.addView(etSearch)
 
-    // Hàng chip lọc loại sự kiện
     var selectedFilter = StayFilterType.ALL
     var searchQuery = ""
 
@@ -341,7 +363,6 @@ fun bindStayTimelineScreen(activity: MainActivity) {
     chipScroll.addView(chipRow)
     rootLayout.addView(chipScroll)
 
-    // Tiêu đề "Dòng thời gian lưu trú" + số lượng sự kiện
     val timelineHeaderRow = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -411,7 +432,6 @@ fun bindStayTimelineScreen(activity: MainActivity) {
                 )
             }
 
-            // Cột chấm tròn + đường nối timeline bên trái
             val railColumn = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
@@ -441,7 +461,6 @@ fun bindStayTimelineScreen(activity: MainActivity) {
             railColumn.addView(dot)
             railColumn.addView(connector)
 
-            // Card sự kiện bên phải
             val card = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 background = makeCardBackground(radiusDp = 14f * d)
@@ -555,6 +574,7 @@ fun bindStayTimelineScreen(activity: MainActivity) {
             }
             baseEvents.add(
                 StayTimelineEvent(
+                    id = "checkin_${student.id}_${student.roomCode}",
                     type = StayFilterType.CHECK_IN,
                     title = "Nhận phòng",
                     dateLabel = dateStr,
@@ -576,6 +596,7 @@ fun bindStayTimelineScreen(activity: MainActivity) {
                 ?: "Đã hoàn tất thủ tục trả phòng"
             baseEvents.add(
                 StayTimelineEvent(
+                    id = "checkout_${student.id}_${student.endStayDate}",
                     type = StayFilterType.CHECK_OUT,
                     title = "Trả phòng",
                     dateLabel = dateFmt.format(Date(student.endStayDate)),
@@ -591,45 +612,121 @@ fun bindStayTimelineScreen(activity: MainActivity) {
         }
     }
 
-    allEvents = baseEvents.sortedByDescending { it.timestamp }
-    renderTimelineList()
+    var transferRequestEvents: List<StayTimelineEvent> = emptyList()
+    var stayTimelineDocEvents: List<StayTimelineEvent> = emptyList()
+
+    fun mergeAndRenderEvents() {
+        val approvedRoutes = transferRequestEvents
+            .filter { it.detailNote.contains("đã duyệt", ignoreCase = true) }
+            .map { it.roomInfo.lowercase() }
+            .toSet()
+
+        val filteredTimelineDocs = stayTimelineDocEvents.filter { ev ->
+            if (ev.type != StayFilterType.TRANSFER) true
+            else approvedRoutes.none { route ->
+                ev.title.lowercase().contains(route) || ev.roomInfo.lowercase().contains(route)
+            }
+        }
+
+        allEvents = (baseEvents + transferRequestEvents + filteredTimelineDocs)
+            .distinctBy { "${it.type}|${it.title.lowercase()}|${it.roomInfo.lowercase()}|${it.timestamp}" }
+            .sortedByDescending { it.timestamp }
+        renderTimelineList()
+    }
+
+    mergeAndRenderEvents()
 
     if (student != null) {
-        val listener = activity.repository.listenTransferRequests(
-            onResult = { requests ->
-                val transferEvents = requests.filter { req ->
-                    (student.id.isNotBlank() && req.studentId == student.id) ||
-                            (student.studentCode.isNotBlank() &&
-                                    req.studentCode.equals(student.studentCode, ignoreCase = true)) ||
-                            (student.fullName.isNotBlank() &&
-                                    req.fullName.equals(student.fullName, ignoreCase = true))
-                }.map { req ->
-                    val statusText = req.status.ifBlank { "Chờ duyệt" }
-                    val reasonText = req.reason.takeIf { it.isNotBlank() }?.let { "Lý do: $it · " }.orEmpty()
-                    StayTimelineEvent(
-                        type = StayFilterType.TRANSFER,
-                        title = "Đổi phòng",
-                        dateLabel = dateFmt.format(Date(req.createdAt)),
-                        roomInfo = "Chuyển từ ${req.fromRoom} sang ${req.toRoom}",
-                        detailNote = "${reasonText}Trạng thái: $statusText",
-                        building = student.building,
-                        timestamp = req.createdAt
-                    )
-                }
+        val transferReqListener = db.collection("transfer_requests")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                transferRequestEvents = snapshot.documents
+                    .filter { isStudentMatch(it, student) }
+                    .map { doc ->
+                        val oldRoom = doc.getString("oldRoomCode") ?: doc.getString("fromRoom").orEmpty()
+                        val oldBed = doc.getString("oldBedCode").orEmpty()
+                        val newRoom = doc.getString("newRoomCode") ?: doc.getString("toRoom").orEmpty()
+                        val newBed = doc.getString("newBedCode").orEmpty()
+                        val statusText = doc.getString("status").orEmpty().ifBlank { "Chờ duyệt" }
+                        val reasonText = doc.getString("reason").orEmpty().trim()
+                        val ts = extractEventTimestamp(doc)
+                        val dateStr = doc.getString("createdDate").orEmpty().ifBlank {
+                            if (ts > 0L) dateFmt.format(Date(ts)) else "—"
+                        }
 
-                allEvents = (baseEvents + transferEvents).sortedByDescending { it.timestamp }
-                renderTimelineList()
-            },
-            onError = {
-                allEvents = baseEvents.sortedByDescending { it.timestamp }
-                renderTimelineList()
+                        val fromLabel = listOfNotNull(
+                            oldRoom.takeIf { it.isNotBlank() },
+                            oldBed.takeIf { it.isNotBlank() }
+                        ).joinToString(" · ")
+                        val toLabel = listOfNotNull(
+                            newRoom.takeIf { it.isNotBlank() },
+                            newBed.takeIf { it.isNotBlank() }
+                        ).joinToString(" · ")
+
+                        val routeInfo = when {
+                            fromLabel.isNotBlank() && toLabel.isNotBlank() -> "Chuyển từ $fromLabel sang $toLabel"
+                            toLabel.isNotBlank() -> "Chuyển sang $toLabel"
+                            else -> "Yêu cầu đổi phòng"
+                        }
+
+                        val notes = buildList {
+                            if (reasonText.isNotBlank()) add("Lý do: $reasonText")
+                            add("Trạng thái: $statusText")
+                        }.joinToString(" · ")
+
+                        StayTimelineEvent(
+                            id = "tr_${doc.id}",
+                            type = StayFilterType.TRANSFER,
+                            title = "Đổi phòng",
+                            dateLabel = dateStr,
+                            roomInfo = routeInfo,
+                            detailNote = notes,
+                            building = newRoom.substringBefore("-", student.building),
+                            timestamp = ts
+                        )
+                    }
+                mergeAndRenderEvents()
             }
-        )
+
+        val stayTimelineListener = db.collection("stay_timelines")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                stayTimelineDocEvents = snapshot.documents
+                    .filter { isStudentMatch(it, student) }
+                    .map { doc ->
+                        val rawType = doc.getString("type").orEmpty().lowercase()
+                        val rawTitle = doc.getString("title").orEmpty().ifBlank { "Sự kiện lưu trú" }
+                        val rawSub = doc.getString("subtitle").orEmpty()
+                        val ts = extractEventTimestamp(doc)
+                        val dateStr = if (ts > 0L) dateFmt.format(Date(ts)) else "—"
+
+                        val evType = when {
+                            rawType.contains("transfer") || rawTitle.lowercase().contains("chuyển") || rawTitle.lowercase().contains("đổi") -> StayFilterType.TRANSFER
+                            rawType.contains("extend") || rawTitle.lowercase().contains("gia hạn") -> StayFilterType.EXTEND
+                            rawType.contains("checkout") || rawTitle.lowercase().contains("trả phòng") -> StayFilterType.CHECK_OUT
+                            rawType.contains("checkin") || rawTitle.lowercase().contains("nhận phòng") -> StayFilterType.CHECK_IN
+                            else -> StayFilterType.TRANSFER
+                        }
+
+                        StayTimelineEvent(
+                            id = "tl_${doc.id}",
+                            type = evType,
+                            title = rawTitle,
+                            dateLabel = dateStr,
+                            roomInfo = rawSub,
+                            detailNote = "",
+                            building = student.building,
+                            timestamp = ts
+                        )
+                    }
+                mergeAndRenderEvents()
+            }
 
         scrollView.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) = Unit
             override fun onViewDetachedFromWindow(v: View) {
-                listener.remove()
+                transferReqListener.remove()
+                stayTimelineListener.remove()
             }
         })
     }
